@@ -66,14 +66,6 @@ func taskIDs(tasks []core.Task) []string {
 	return ids
 }
 
-func taskTitles(tasks []core.Task) []string {
-	titles := make([]string, len(tasks))
-	for i, task := range tasks {
-		titles[i] = task.Title
-	}
-	return titles
-}
-
 func sortedTaskIDs(tasks []core.Task) []string {
 	ids := taskIDs(tasks)
 	slices.Sort(ids)

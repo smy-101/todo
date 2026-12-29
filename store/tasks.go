@@ -15,14 +15,14 @@ const taskColumns = `id, title, notes, parent_type, parent_id, planned_date, dea
 	sort_order, completed_at, rollover_count, repeat_rule, series_id,
 	created_at, updated_at, updated_by_device_id, deleted, deleted_at`
 
-// NextTaskSortOrder returns the Order value that appends a new Task after its
-// siblings.
-func (s *Store) NextTaskSortOrder(ctx context.Context, parentType, parentID string) (int, error) {
+// NextTaskSortOrder returns the Order value that appends a new top-level
+// Task after every sibling, including trashed ones so that restoring a Task
+// can never collide with a newer Task's Order.
+func (s *Store) NextTaskSortOrder(ctx context.Context) (int, error) {
 	var next int
 	err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(MAX(sort_order), -1) + 1 FROM task
-		 WHERE parent_type IS ? AND parent_id IS ? AND deleted = 0`,
-		nullString(parentType), nullString(parentID),
+		 WHERE parent_type IS NULL AND parent_id IS NULL`,
 	).Scan(&next)
 	if err != nil {
 		return 0, fmt.Errorf("store: next task sort order: %w", err)
@@ -32,22 +32,9 @@ func (s *Store) NextTaskSortOrder(ctx context.Context, parentType, parentID stri
 
 // CreateTask inserts a Task row and records the write in the outbox.
 func (s *Store) CreateTask(ctx context.Context, task core.Task) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: begin create task: %w", err)
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx,
+	return s.writeTask(ctx, task, core.OpCreate,
 		`INSERT INTO task (`+taskColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		taskArgs(task)...,
-	); err != nil {
-		return fmt.Errorf("store: insert task: %w", err)
-	}
-	if err := appendOutbox(ctx, tx, "task", task.ID, core.OpCreate, task, task.UpdatedAt); err != nil {
-		return err
-	}
-	return tx.Commit()
+		taskArgs(task)...)
 }
 
 // GetTask returns the Task with the given id, deleted or not.
@@ -66,13 +53,7 @@ func (s *Store) GetTask(ctx context.Context, id string) (core.Task, error) {
 // UpdateTask rewrites an existing Task row and records the write in the
 // outbox under op.
 func (s *Store) UpdateTask(ctx context.Context, task core.Task, op core.OutboxOp) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: begin update task: %w", err)
-	}
-	defer tx.Rollback()
-
-	res, err := tx.ExecContext(ctx,
+	return s.writeTask(ctx, task, op,
 		`UPDATE task SET
 		   title = ?, notes = ?, parent_type = ?, parent_id = ?,
 		   planned_date = ?, deadline = ?, sort_order = ?, completed_at = ?,
@@ -88,18 +69,6 @@ func (s *Store) UpdateTask(ctx context.Context, task core.Task, op core.OutboxOp
 		boolInt(task.Deleted), nullTime(task.DeletedAt),
 		task.ID,
 	)
-	if err != nil {
-		return fmt.Errorf("store: update task: %w", err)
-	}
-	if affected, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("store: update task rows: %w", err)
-	} else if affected == 0 {
-		return fmt.Errorf("task %s: %w", task.ID, core.ErrNotFound)
-	}
-	if err := appendOutbox(ctx, tx, "task", task.ID, op, task, task.UpdatedAt); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // InboxTasks returns uncategorised, unfinished Tasks in Order.
@@ -132,22 +101,27 @@ func (s *Store) CompletedTasks(ctx context.Context) ([]core.Task, error) {
 // PurgeTask permanently deletes a Task row and records the write in the
 // outbox.
 func (s *Store) PurgeTask(ctx context.Context, task core.Task) error {
+	return s.writeTask(ctx, task, core.OpPurge, `DELETE FROM task WHERE id = ?`, task.ID)
+}
+
+// writeTask runs one Task write and its outbox entry in a single transaction.
+func (s *Store) writeTask(ctx context.Context, task core.Task, op core.OutboxOp, query string, args ...any) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("store: begin purge task: %w", err)
+		return fmt.Errorf("store: begin %s task: %w", op, err)
 	}
 	defer tx.Rollback()
 
-	res, err := tx.ExecContext(ctx, `DELETE FROM task WHERE id = ?`, task.ID)
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
-		return fmt.Errorf("store: delete task: %w", err)
+		return fmt.Errorf("store: %s task: %w", op, err)
 	}
 	if affected, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("store: delete task rows: %w", err)
+		return fmt.Errorf("store: %s task rows: %w", op, err)
 	} else if affected == 0 {
 		return fmt.Errorf("task %s: %w", task.ID, core.ErrNotFound)
 	}
-	if err := appendOutbox(ctx, tx, "task", task.ID, core.OpPurge, task, task.UpdatedAt); err != nil {
+	if err := appendOutbox(ctx, tx, "task", task.ID, op, task, task.UpdatedAt); err != nil {
 		return err
 	}
 	return tx.Commit()

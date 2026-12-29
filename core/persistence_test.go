@@ -3,6 +3,7 @@ package core_test
 import (
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func TestOpenInitializesSchemaDeviceAndWAL(t *testing.T) {
 		"attachment", "device", "goal", "goal_log",
 		"outbox", "project", "schema_migrations", "task",
 	}
-	if got := tables(t, db); !equal(got, wantTables) {
+	if got := tables(t, db); !slices.Equal(got, wantTables) {
 		t.Errorf("tables = %v, want %v", got, wantTables)
 	}
 
@@ -272,6 +273,31 @@ func tableColumns(t *testing.T, db *sql.DB, table string) map[string]columnInfo 
 	return cols
 }
 
+func TestWritesStampUpdatedByDeviceID(t *testing.T) {
+	f := newFixture(t)
+	task := f.createTask("需要重新盖章")
+	db := openInspect(t, f.dbPath)
+	if _, err := db.Exec(`UPDATE task SET updated_by_device_id = 'stale-device' WHERE id = ?`, task.ID); err != nil {
+		t.Fatalf("seed stale device id: %v", err)
+	}
+
+	newTitle := "新标题"
+	updated, err := f.svc.UpdateTask(t.Context(), task.ID, core.TaskPatch{Title: &newTitle})
+	if err != nil {
+		t.Fatalf("update task: %v", err)
+	}
+	if updated.UpdatedByDeviceID != f.store.DeviceID() {
+		t.Errorf("returned updated_by_device_id = %q, want %q", updated.UpdatedByDeviceID, f.store.DeviceID())
+	}
+	var stored string
+	if err := db.QueryRow(`SELECT updated_by_device_id FROM task WHERE id = ?`, task.ID).Scan(&stored); err != nil {
+		t.Fatalf("select updated_by_device_id: %v", err)
+	}
+	if stored != f.store.DeviceID() {
+		t.Errorf("stored updated_by_device_id = %q, want %q", stored, f.store.DeviceID())
+	}
+}
+
 func openInspect(t *testing.T, dbPath string) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath)+"?_pragma=busy_timeout(5000)")
@@ -320,16 +346,4 @@ func intColumn(t *testing.T, db *sql.DB, query string, args ...any) int {
 		t.Fatalf("%s: %v", query, err)
 	}
 	return got
-}
-
-func equal(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }

@@ -18,7 +18,7 @@ CREATE TABLE goal (
     notes                TEXT NOT NULL DEFAULT '',
     target_month         TEXT NOT NULL,
     target_value         REAL,
-    unit                 TEXT NOT NULL DEFAULT '',
+    unit                 TEXT,
     checkin_cadence      TEXT NOT NULL DEFAULT 'monthly'
                          CHECK (checkin_cadence IN ('monthly', 'quarterly')),
     archived_at          TEXT,

@@ -8,7 +8,7 @@ import (
 	"todo/internal/uuid"
 )
 
-// Task is a single actionable item. A Task without a parent and without a
+// Task is a single thing to get done. A Task without a parent and without a
 // Planned Date is uncategorised and shows up in Inbox.
 type Task struct {
 	ID                string
@@ -45,7 +45,7 @@ type TaskPatch struct {
 
 // CreateTask creates an uncategorised, dateless Task in the Inbox.
 func (s *Service) CreateTask(ctx context.Context, in NewTask) (Task, error) {
-	sortOrder, err := s.store.NextTaskSortOrder(ctx, "", "")
+	sortOrder, err := s.store.NextTaskSortOrder(ctx)
 	if err != nil {
 		return Task{}, err
 	}
@@ -65,41 +65,44 @@ func (s *Service) CreateTask(ctx context.Context, in NewTask) (Task, error) {
 	return task, nil
 }
 
-// UpdateTask edits an existing Task's title and/or notes.
-func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch) (Task, error) {
+// changeTask loads a Task, applies change and persists it. If change reports
+// no modification, nothing is written: no timestamp bump and no outbox row.
+func (s *Service) changeTask(ctx context.Context, id string, op OutboxOp, change func(task *Task, now time.Time) bool) (Task, error) {
 	task, err := s.store.GetTask(ctx, id)
 	if err != nil {
-		return Task{}, fmt.Errorf("core: update task: %w", err)
-	}
-	if patch.Title != nil {
-		task.Title = *patch.Title
-	}
-	if patch.Notes != nil {
-		task.Notes = *patch.Notes
+		return Task{}, fmt.Errorf("core: %s task: %w", op, err)
 	}
 	now := s.nowUTC()
+	if !change(&task, now) {
+		return task, nil
+	}
 	task.UpdatedAt = now
 	task.UpdatedByDeviceID = s.deviceID
-	if err := s.store.UpdateTask(ctx, task, OpUpdate); err != nil {
-		return Task{}, fmt.Errorf("core: update task: %w", err)
+	if err := s.store.UpdateTask(ctx, task, op); err != nil {
+		return Task{}, fmt.Errorf("core: %s task: %w", op, err)
 	}
 	return task, nil
 }
 
+// UpdateTask edits an existing Task's title and/or notes.
+func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch) (Task, error) {
+	return s.changeTask(ctx, id, OpUpdate, func(task *Task, _ time.Time) bool {
+		if patch.Title != nil {
+			task.Title = *patch.Title
+		}
+		if patch.Notes != nil {
+			task.Notes = *patch.Notes
+		}
+		return true
+	})
+}
+
 // CompleteTask marks a Task as completed.
 func (s *Service) CompleteTask(ctx context.Context, id string) (Task, error) {
-	task, err := s.store.GetTask(ctx, id)
-	if err != nil {
-		return Task{}, fmt.Errorf("core: complete task: %w", err)
-	}
-	now := s.nowUTC()
-	task.CompletedAt = &now
-	task.UpdatedAt = now
-	task.UpdatedByDeviceID = s.deviceID
-	if err := s.store.UpdateTask(ctx, task, OpComplete); err != nil {
-		return Task{}, fmt.Errorf("core: complete task: %w", err)
-	}
-	return task, nil
+	return s.changeTask(ctx, id, OpComplete, func(task *Task, now time.Time) bool {
+		task.CompletedAt = &now
+		return true
+	})
 }
 
 // Completed lists completed Tasks, most recently completed first.
@@ -111,39 +114,31 @@ func (s *Service) Completed(ctx context.Context) ([]Task, error) {
 	return tasks, nil
 }
 
-// DeleteTask soft-deletes a Task, moving it to the Trash.
+// DeleteTask soft-deletes a Task, moving it to the Trash. Deleting a Task that
+// is already in the Trash leaves its original deleted_at untouched.
 func (s *Service) DeleteTask(ctx context.Context, id string) (Task, error) {
-	task, err := s.store.GetTask(ctx, id)
-	if err != nil {
-		return Task{}, fmt.Errorf("core: delete task: %w", err)
-	}
-	now := s.nowUTC()
-	task.Deleted = true
-	task.DeletedAt = &now
-	task.UpdatedAt = now
-	task.UpdatedByDeviceID = s.deviceID
-	if err := s.store.UpdateTask(ctx, task, OpDelete); err != nil {
-		return Task{}, fmt.Errorf("core: delete task: %w", err)
-	}
-	return task, nil
+	return s.changeTask(ctx, id, OpDelete, func(task *Task, now time.Time) bool {
+		if task.Deleted {
+			return false
+		}
+		task.Deleted = true
+		task.DeletedAt = &now
+		return true
+	})
 }
 
 // RestoreTask restores a soft-deleted Task out of the Trash, back to wherever
-// it was before deletion (Inbox, Completed, a parent, ...).
+// it was before deletion (Inbox, Completed, a parent, ...). Restoring a Task
+// that is not in the Trash changes nothing.
 func (s *Service) RestoreTask(ctx context.Context, id string) (Task, error) {
-	task, err := s.store.GetTask(ctx, id)
-	if err != nil {
-		return Task{}, fmt.Errorf("core: restore task: %w", err)
-	}
-	now := s.nowUTC()
-	task.Deleted = false
-	task.DeletedAt = nil
-	task.UpdatedAt = now
-	task.UpdatedByDeviceID = s.deviceID
-	if err := s.store.UpdateTask(ctx, task, OpRestore); err != nil {
-		return Task{}, fmt.Errorf("core: restore task: %w", err)
-	}
-	return task, nil
+	return s.changeTask(ctx, id, OpRestore, func(task *Task, _ time.Time) bool {
+		if !task.Deleted {
+			return false
+		}
+		task.Deleted = false
+		task.DeletedAt = nil
+		return true
+	})
 }
 
 // trashRetention is how long an entity must stay in the Trash before it may

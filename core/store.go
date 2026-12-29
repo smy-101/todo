@@ -20,7 +20,7 @@ const (
 type Store interface {
 	DeviceID() string
 
-	NextTaskSortOrder(ctx context.Context, parentType, parentID string) (int, error)
+	NextTaskSortOrder(ctx context.Context) (int, error)
 	CreateTask(ctx context.Context, task Task) error
 	GetTask(ctx context.Context, id string) (Task, error)
 	UpdateTask(ctx context.Context, task Task, op OutboxOp) error

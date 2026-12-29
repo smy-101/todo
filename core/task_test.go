@@ -156,26 +156,26 @@ func TestCompleteTaskMovesFromInboxToCompleted(t *testing.T) {
 		t.Errorf("inbox has %d tasks after completing, want 0", len(inbox))
 	}
 
-	done, err := f.svc.Completed(t.Context())
+	completedView, err := f.svc.Completed(t.Context())
 	if err != nil {
 		t.Fatalf("completed: %v", err)
 	}
-	if len(done) != 1 {
-		t.Fatalf("completed has %d tasks, want 1", len(done))
+	if len(completedView) != 1 {
+		t.Fatalf("completed has %d tasks, want 1", len(completedView))
 	}
-	if done[0].ID != created.ID {
-		t.Errorf("completed task id = %q, want %q", done[0].ID, created.ID)
+	if completedView[0].ID != created.ID {
+		t.Errorf("completed task id = %q, want %q", completedView[0].ID, created.ID)
 	}
-	if done[0].CompletedAt == nil || !done[0].CompletedAt.Equal(f.now) {
-		t.Errorf("completed task completed_at = %v, want %v", done[0].CompletedAt, f.now)
+	if completedView[0].CompletedAt == nil || !completedView[0].CompletedAt.Equal(f.now) {
+		t.Errorf("completed task completed_at = %v, want %v", completedView[0].CompletedAt, f.now)
 	}
 }
 
 func TestDeleteTaskMovesToTrash(t *testing.T) {
 	f := newFixture(t)
 	incomplete := f.createTask("未完成的任务")
-	done := f.createTask("已完成的任务")
-	if _, err := f.svc.CompleteTask(t.Context(), done.ID); err != nil {
+	completedTask := f.createTask("已完成的任务")
+	if _, err := f.svc.CompleteTask(t.Context(), completedTask.ID); err != nil {
 		t.Fatalf("complete task: %v", err)
 	}
 	f.advance(time.Hour)
@@ -196,7 +196,7 @@ func TestDeleteTaskMovesToTrash(t *testing.T) {
 	if deleted.UpdatedByDeviceID != f.store.DeviceID() {
 		t.Errorf("updated_by_device_id = %q, want %q", deleted.UpdatedByDeviceID, f.store.DeviceID())
 	}
-	if _, err := f.svc.DeleteTask(t.Context(), done.ID); err != nil {
+	if _, err := f.svc.DeleteTask(t.Context(), completedTask.ID); err != nil {
 		t.Fatalf("delete completed task: %v", err)
 	}
 
@@ -207,18 +207,18 @@ func TestDeleteTaskMovesToTrash(t *testing.T) {
 	if len(inbox) != 0 {
 		t.Errorf("inbox has %d tasks, want 0", len(inbox))
 	}
-	doneView, err := f.svc.Completed(t.Context())
+	completedView, err := f.svc.Completed(t.Context())
 	if err != nil {
 		t.Fatalf("completed: %v", err)
 	}
-	if len(doneView) != 0 {
-		t.Errorf("completed has %d tasks, want 0", len(doneView))
+	if len(completedView) != 0 {
+		t.Errorf("completed has %d tasks, want 0", len(completedView))
 	}
 	trash, err := f.svc.Trash(t.Context())
 	if err != nil {
 		t.Fatalf("trash: %v", err)
 	}
-	wantIDs := []string{incomplete.ID, done.ID}
+	wantIDs := []string{incomplete.ID, completedTask.ID}
 	slices.Sort(wantIDs)
 	if got := sortedTaskIDs(trash); !slices.Equal(got, wantIDs) {
 		t.Errorf("trash ids = %v, want %v", got, wantIDs)
@@ -233,14 +233,14 @@ func TestDeleteTaskMovesToTrash(t *testing.T) {
 func TestRestoreTaskReturnsToOriginalView(t *testing.T) {
 	f := newFixture(t)
 	inboxTask := f.createTask("收件箱任务")
-	doneTask := f.createTask("已完成任务")
-	if _, err := f.svc.CompleteTask(t.Context(), doneTask.ID); err != nil {
+	completedTask := f.createTask("已完成任务")
+	if _, err := f.svc.CompleteTask(t.Context(), completedTask.ID); err != nil {
 		t.Fatalf("complete task: %v", err)
 	}
 	if _, err := f.svc.DeleteTask(t.Context(), inboxTask.ID); err != nil {
 		t.Fatalf("delete inbox task: %v", err)
 	}
-	if _, err := f.svc.DeleteTask(t.Context(), doneTask.ID); err != nil {
+	if _, err := f.svc.DeleteTask(t.Context(), completedTask.ID); err != nil {
 		t.Fatalf("delete completed task: %v", err)
 	}
 	f.advance(time.Hour)
@@ -258,7 +258,7 @@ func TestRestoreTaskReturnsToOriginalView(t *testing.T) {
 	if !restored.UpdatedAt.Equal(f.now) {
 		t.Errorf("restored updated_at = %v, want %v", restored.UpdatedAt, f.now)
 	}
-	if _, err := f.svc.RestoreTask(t.Context(), doneTask.ID); err != nil {
+	if _, err := f.svc.RestoreTask(t.Context(), completedTask.ID); err != nil {
 		t.Fatalf("restore completed task: %v", err)
 	}
 
@@ -269,11 +269,11 @@ func TestRestoreTaskReturnsToOriginalView(t *testing.T) {
 	if got, want := taskIDs(inbox), []string{inboxTask.ID}; !slices.Equal(got, want) {
 		t.Errorf("inbox ids = %v, want %v", got, want)
 	}
-	done, err := f.svc.Completed(t.Context())
+	completedView, err := f.svc.Completed(t.Context())
 	if err != nil {
 		t.Fatalf("completed: %v", err)
 	}
-	if got, want := taskIDs(done), []string{doneTask.ID}; !slices.Equal(got, want) {
+	if got, want := taskIDs(completedView), []string{completedTask.ID}; !slices.Equal(got, want) {
 		t.Errorf("completed ids = %v, want %v", got, want)
 	}
 	trash, err := f.svc.Trash(t.Context())
@@ -330,5 +330,59 @@ func TestPurgeTaskRefusesTaskNotInTrash(t *testing.T) {
 	}
 	if len(inbox) != 1 {
 		t.Errorf("inbox has %d tasks after refused purge, want 1", len(inbox))
+	}
+}
+
+func TestDeletingTrashedTaskKeepsOriginalDeletedAt(t *testing.T) {
+	f := newFixture(t)
+	task := f.createTask("已删任务")
+	deleted, err := f.svc.DeleteTask(t.Context(), task.ID)
+	if err != nil {
+		t.Fatalf("delete task: %v", err)
+	}
+	if deleted.DeletedAt == nil {
+		t.Fatal("deleted_at = nil, want a timestamp")
+	}
+	firstDeletedAt := *deleted.DeletedAt
+
+	f.advance(10 * 24 * time.Hour)
+	again, err := f.svc.DeleteTask(t.Context(), task.ID)
+	if err != nil {
+		t.Fatalf("delete task again: %v", err)
+	}
+	if again.DeletedAt == nil || !again.DeletedAt.Equal(firstDeletedAt) {
+		t.Errorf("deleted_at = %v, want original %v", again.DeletedAt, firstDeletedAt)
+	}
+	if !again.UpdatedAt.Equal(firstDeletedAt) {
+		t.Errorf("updated_at = %v, want %v (no write on repeat delete)", again.UpdatedAt, firstDeletedAt)
+	}
+
+	f.advance(20 * 24 * time.Hour)
+	if err := f.svc.PurgeTask(t.Context(), task.ID); err != nil {
+		t.Fatalf("purge 30 days after first delete: %v", err)
+	}
+}
+
+func TestRestoringLiveTaskIsANoOp(t *testing.T) {
+	f := newFixture(t)
+	task := f.createTask("在箱任务")
+	f.advance(time.Hour)
+
+	restored, err := f.svc.RestoreTask(t.Context(), task.ID)
+	if err != nil {
+		t.Fatalf("restore live task: %v", err)
+	}
+	if restored.Deleted {
+		t.Error("restored live task marked deleted")
+	}
+	if !restored.UpdatedAt.Equal(task.UpdatedAt) {
+		t.Errorf("updated_at = %v, want unchanged %v", restored.UpdatedAt, task.UpdatedAt)
+	}
+	inbox, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	if len(inbox) != 1 {
+		t.Errorf("inbox has %d tasks after restoring a live task, want 1", len(inbox))
 	}
 }
