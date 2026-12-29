@@ -50,6 +50,22 @@ type Service interface {
 	MoveTask(ctx context.Context, id string, parent core.TaskParent) (core.Task, error)
 	ReorderTasks(ctx context.Context, parent core.TaskParent, orderedIDs []string) ([]core.Task, error)
 
+	CreateGoal(ctx context.Context, in core.NewGoal) (core.Goal, error)
+	UpdateGoal(ctx context.Context, id string, patch core.GoalPatch) (core.Goal, error)
+	ArchiveGoal(ctx context.Context, id string) (core.Goal, error)
+	UnarchiveGoal(ctx context.Context, id string) (core.Goal, error)
+	Goals(ctx context.Context) ([]core.Goal, error)
+	ArchivedGoals(ctx context.Context) ([]core.Goal, error)
+	GoalProgress(ctx context.Context, goalID string) (core.GoalProgress, error)
+	GoalExpired(goal core.Goal) bool
+	GoalCheckInDue(goal core.Goal) bool
+	GoalTasks(ctx context.Context, goalID string) ([]core.Task, error)
+	GoalProjects(ctx context.Context, goalID string) ([]core.Project, error)
+	GoalLogs(ctx context.Context, goalID string) ([]core.GoalLog, error)
+	LogGoalText(ctx context.Context, goalID, text string) (core.GoalLog, error)
+	DeleteGoalLog(ctx context.Context, id string) (core.GoalLog, error)
+	GoalForTask(ctx context.Context, taskID string) (core.Goal, bool, error)
+
 	Attachments(ctx context.Context, taskID string) ([]core.Attachment, error)
 	AddAttachment(ctx context.Context, taskID string, in core.NewAttachment) (core.Attachment, error)
 	UpdateAttachmentMode(ctx context.Context, id string, mode core.AttachmentMode) (core.Attachment, error)
@@ -164,6 +180,27 @@ type App struct {
 	attachmentNotice    *mui.Signal[bool]
 	attachmentNoticeTop *mui.Signal[string]
 	attachmentNoticeMsg *mui.Signal[string]
+
+	goals             *mui.Signal[[]core.Goal]
+	archivedGoals     *mui.Signal[[]core.Goal]
+	archivedGoalsOpen *mui.Signal[bool]
+	goalProgress      *mui.Signal[core.GoalProgress]
+	goalLogs          *mui.Signal[[]core.GoalLog]
+	goalProjects      *mui.Signal[[]core.Project]
+	goalLogDraft      *mui.Signal[string]
+	goalLogError      *mui.Signal[string]
+
+	goalFormOpen    *mui.Signal[bool]
+	goalFormID      *mui.Signal[string]
+	goalFormTitle   *mui.Signal[string]
+	goalFormMonth   *mui.Signal[string]
+	goalFormValue   *mui.Signal[string]
+	goalFormUnit    *mui.Signal[string]
+	goalFormCadence *mui.Signal[string]
+	goalFormError   *mui.Signal[string]
+
+	selectedGoal        *mui.Signal[string]
+	selectedProjectGoal *mui.Signal[string]
 }
 
 // NewApp builds the app over a core service and loads the Inbox and Projects.
@@ -182,6 +219,14 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 	projects, err := svc.Projects(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("ui: load projects: %w", err)
+	}
+	goals, err := svc.Goals(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ui: load goals: %w", err)
+	}
+	archivedGoals, err := svc.ArchivedGoals(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ui: load archived goals: %w", err)
 	}
 	settings, err := svc.Settings(ctx)
 	if err != nil {
@@ -205,6 +250,24 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 		tasks:                 mui.NewSignalFunc(tasks, tasksEqual),
 		sections:              mui.NewSignalFunc[[]core.TaskSection](nil, sectionsEqual),
 		projects:              mui.NewSignalFunc(projects, projectsEqual),
+		goals:                 mui.NewSignalFunc(goals, goalsEqual),
+		archivedGoals:         mui.NewSignalFunc(archivedGoals, goalsEqual),
+		archivedGoalsOpen:     mui.NewSignal(false),
+		goalProgress:          mui.NewSignalFunc(core.GoalProgress{}, func(a, b core.GoalProgress) bool { return a.Equal(b) }),
+		goalLogs:              mui.NewSignalFunc(nil, goalLogsEqual),
+		goalProjects:          mui.NewSignalFunc(nil, projectsEqual),
+		goalLogDraft:          mui.NewSignal(""),
+		goalLogError:          mui.NewSignal(""),
+		goalFormOpen:          mui.NewSignal(false),
+		goalFormID:            mui.NewSignal(""),
+		goalFormTitle:         mui.NewSignal(""),
+		goalFormMonth:         mui.NewSignal(""),
+		goalFormValue:         mui.NewSignal(""),
+		goalFormUnit:          mui.NewSignal(""),
+		goalFormCadence:       mui.NewSignal(string(core.CheckinMonthly)),
+		goalFormError:         mui.NewSignal(""),
+		selectedGoal:          mui.NewSignal(""),
+		selectedProjectGoal:   mui.NewSignal(""),
 		selected:              mui.NewSignal(""),
 		showCompleted:         mui.NewSignal(true),
 		detailsOpen:           mui.NewSignal(true),
@@ -242,6 +305,8 @@ func (a *App) View() {
 	mui.Watch(a.selected.Get, a.onSelectedChange)
 	mui.Watch(a.notes.Get, func(text, _ string) { a.persistNotes(text) })
 	mui.Watch(a.selectedProject.Get, func(projectID, _ string) { a.persistSelectedProject(projectID) })
+	mui.Watch(a.selectedGoal.Get, func(goalID, _ string) { a.persistSelectedGoal(goalID) })
+	mui.Watch(a.selectedProjectGoal.Get, func(goalID, _ string) { a.persistProjectGoal(goalID) })
 	mui.Watch(a.view.Get, func(id, _ string) { a.loadView(id) })
 
 	mui.Column().Style(pageStyle).Children(func() {
@@ -258,6 +323,7 @@ func (a *App) View() {
 			Style(s.Width(s.Fill), s.Height(s.Fill))
 		a.completeProjectPrompt()
 		a.attachmentDialogs()
+		a.goalFormDialog()
 	})
 }
 
@@ -296,8 +362,12 @@ func (a *App) sidebarPane() {
 			mui.SidebarItem(viewAnytime, nil, "随时")
 			mui.SidebarItem(viewCompleted, nil, "已完成").Disabled(true)
 		})
-		// Reserved for the Goal list of a later ticket.
-		mui.SidebarSection("目标", nil, func() {})
+		mui.SidebarSectionWith("目标", nil, mui.SidebarSectionOptions{
+			Action: &mui.SidebarAction{
+				Label:   "新建目标",
+				OnClick: a.startCreatingGoal,
+			},
+		}, a.goalSection)
 		mui.SidebarSectionWith("项目", nil, mui.SidebarSectionOptions{
 			Action: &mui.SidebarAction{
 				Label:   "新建项目",
@@ -334,6 +404,7 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 			}, slices.Equal)
 			mui.For(currentProject, func(id string) string { return id }, func(id string) {
 				a.projectDeadlineField(id)
+				a.projectGoalSelect(id)
 			})
 			mui.Spacer()
 			mui.Checkbox(a.showCompleted, "显示已完成")
@@ -344,6 +415,13 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 				return "显示详情"
 			}).OnClick(func() { a.detailsOpen.Set(!a.detailsOpen.Peek()) })
 		})
+		goalIDs := mui.NewMemoFunc(func() []string {
+			if id, ok := goalIDFromView(a.view.Get()); ok {
+				return []string{id}
+			}
+			return nil
+		}, slices.Equal)
+		mui.For(goalIDs, func(id string) string { return id }, a.goalDetail)
 		list := mui.List(rows, func(item taskRowItem) string { return item.key() }, a.taskRow).
 			Select(a.selected).
 			RowLabel(func(item taskRowItem) string {
@@ -421,6 +499,10 @@ func (a *App) detailsPane() {
 						mui.Text("所属项目").Style(mutedStyle)
 						a.projectSelect()
 					})
+					mui.Row().Style(detailDatesStyle).Children(func() {
+						mui.Text("所属目标").Style(mutedStyle)
+						a.goalSelect()
+					})
 					a.repeatEditor()
 					mui.Text(func() string { return "重复：" + a.repeatDescription(id) }).Style(mutedStyle)
 					subDraft := mui.NewSignal("")
@@ -445,6 +527,7 @@ func (a *App) detailsPane() {
 func (a *App) onSelectedChange(id, _ string) {
 	a.loadNotesFor(id, "")
 	a.loadTaskProject(id, "")
+	a.loadTaskGoal(id, "")
 	a.loadRepeatFor(id)
 	a.loadAttachments(id)
 }
@@ -506,6 +589,9 @@ func (a *App) commitDraft() {
 	parent := core.TaskParent{}
 	if projectID, ok := projectIDFromView(a.view.Peek()); ok {
 		parent = core.TaskParent{Type: core.ParentProject, ID: projectID}
+	}
+	if goalID, ok := goalIDFromView(a.view.Peek()); ok {
+		parent = core.TaskParent{Type: core.ParentGoal, ID: goalID}
 	}
 	task, err := a.svc.CreateTask(context.Background(), core.NewTask{
 		Title:      text,
@@ -586,6 +672,7 @@ func (a *App) reload() {
 func (a *App) Reload() {
 	a.reload()
 	a.reloadProjects()
+	a.reloadGoals()
 	a.loadAttachments(a.selected.Peek())
 }
 
@@ -597,6 +684,18 @@ func (a *App) loadView(id string) {
 	}
 	a.sections.Set(sections)
 	a.tasks.Set(tasks)
+	if goalID, ok := goalIDFromView(id); ok {
+		a.loadGoalDetail(goalID)
+	} else {
+		a.goalProgress.Set(core.GoalProgress{})
+		a.goalLogs.Set(nil)
+		a.goalProjects.Set(nil)
+	}
+	if projectID, ok := projectIDFromView(id); ok {
+		a.loadProjectGoal(projectID)
+	} else {
+		a.selectedProjectGoal.Set("")
+	}
 	if selected := a.selected.Peek(); selected != "" {
 		if !slices.ContainsFunc(tasks, func(task core.Task) bool { return task.ID == selected }) {
 			a.selected.Set("")
@@ -627,6 +726,10 @@ func (a *App) viewTasks(id string) ([]core.Task, []core.TaskSection, error) {
 		tasks, err := a.svc.ProjectTasks(ctx, projectID)
 		return tasks, nil, err
 	}
+	if goalID, ok := goalIDFromView(id); ok {
+		tasks, err := a.svc.GoalTasks(ctx, goalID)
+		return tasks, nil, err
+	}
 	tasks, err := a.svc.InboxWithCompleted(ctx)
 	return tasks, nil, err
 }
@@ -651,6 +754,12 @@ func (a *App) viewHeading() string {
 		}
 		return "项目"
 	}
+	if goalID, ok := goalIDFromView(view); ok {
+		if goal, ok := a.goalByID(goalID); ok {
+			return goal.Title
+		}
+		return "目标"
+	}
 	return "收件箱"
 }
 
@@ -668,6 +777,9 @@ func (a *App) emptyListText() string {
 	}
 	if _, ok := projectIDFromView(view); ok {
 		return "这个项目还没有任务，按 Enter 新建任务"
+	}
+	if _, ok := goalIDFromView(view); ok {
+		return "这个目标还没有任务，按 Enter 新建任务"
 	}
 	return "收件箱是空的，按 Enter 新建任务"
 }

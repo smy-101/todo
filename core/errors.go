@@ -58,4 +58,22 @@ var (
 	// ErrAttachmentDirMissing reports that an Attachment operation needed the
 	// attachments directory, which the core was built without.
 	ErrAttachmentDirMissing = errors.New("core: attachments directory is not configured")
+	// ErrInvalidTargetMonth reports that a Goal target month is not written
+	// as YYYY-MM.
+	ErrInvalidTargetMonth = errors.New("core: target month is not YYYY-MM")
+	// ErrInvalidTargetValue reports that a Goal target value is zero or not a
+	// finite number.
+	ErrInvalidTargetValue = errors.New("core: goal target value must be a non-zero number")
+	// ErrInvalidGoalValue reports that a Goal Log value is not a finite
+	// number.
+	ErrInvalidGoalValue = errors.New("core: goal log value must be a finite number")
+	// ErrInvalidCheckinCadence reports that a Check-in cadence is neither
+	// monthly nor quarterly.
+	ErrInvalidCheckinCadence = errors.New("core: invalid check-in cadence")
+	// ErrInvalidGoalLogInput reports that a Quick Log line has no number to
+	// record.
+	ErrInvalidGoalLogInput = errors.New("core: goal log input has no number")
+	// ErrInvalidGoal reports that a Task or Project names a Goal that does
+	// not exist or is deleted.
+	ErrInvalidGoal = errors.New("core: invalid goal")
 )

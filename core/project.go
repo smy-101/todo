@@ -44,18 +44,22 @@ func (p Project) Equal(other Project) bool {
 		equalTimePtr(p.DeletedAt, other.DeletedAt)
 }
 
-// NewProject is the input for creating a Project.
+// NewProject is the input for creating a Project. GoalID optionally assigns
+// the Project to a Goal.
 type NewProject struct {
 	Title    string
 	Notes    string
+	GoalID   string
 	Deadline string
 }
 
 // ProjectPatch describes the fields of a Project to change. Nil fields stay
-// as they are. A Deadline pointing at the empty string clears it.
+// as they are. A Deadline pointing at the empty string clears it; GoalID
+// pointing at the empty string removes the Project from its Goal.
 type ProjectPatch struct {
 	Title    *string
 	Notes    *string
+	GoalID   *string
 	Deadline *string
 }
 
@@ -70,11 +74,16 @@ func (s *Service) CreateProject(ctx context.Context, in NewProject) (Project, er
 	if err != nil {
 		return Project{}, fmt.Errorf("core: create project: %w", err)
 	}
+	goalID, err := s.resolveGoal(ctx, in.GoalID)
+	if err != nil {
+		return Project{}, fmt.Errorf("core: create project: %w", err)
+	}
 	now := s.nowUTC()
 	project := Project{
 		ID:                uuid.New(),
 		Title:             title,
 		Notes:             in.Notes,
+		GoalID:            goalID,
 		Deadline:          deadline,
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -123,12 +132,22 @@ func (s *Service) UpdateProject(ctx context.Context, id string, patch ProjectPat
 		}
 		patch.Deadline = &deadline
 	}
+	if patch.GoalID != nil {
+		goalID, err := s.resolveGoal(ctx, *patch.GoalID)
+		if err != nil {
+			return Project{}, fmt.Errorf("core: update project: %w", err)
+		}
+		patch.GoalID = &goalID
+	}
 	return s.changeProject(ctx, id, OpUpdate, func(project *Project, _ time.Time) bool {
 		if patch.Title != nil {
 			project.Title = *patch.Title
 		}
 		if patch.Notes != nil {
 			project.Notes = *patch.Notes
+		}
+		if patch.GoalID != nil {
+			project.GoalID = *patch.GoalID
 		}
 		if patch.Deadline != nil {
 			project.Deadline = *patch.Deadline

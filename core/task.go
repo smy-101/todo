@@ -63,6 +63,7 @@ func equalTimePtr(a, b *time.Time) bool {
 const (
 	ParentProject = "project"
 	ParentTask    = "task"
+	ParentGoal    = "goal"
 )
 
 // TaskParent names the container a Task belongs to: a Project, another Task
@@ -323,6 +324,14 @@ func (s *Service) resolveParent(ctx context.Context, parent TaskParent) (TaskPar
 		}
 		if task.Deleted {
 			return TaskParent{}, fmt.Errorf("%w: task %s is deleted", ErrInvalidParent, parent.ID)
+		}
+	case ParentGoal:
+		goal, err := s.store.GetGoal(ctx, parent.ID)
+		if err != nil {
+			return TaskParent{}, fmt.Errorf("%w: goal %s: %w", ErrInvalidParent, parent.ID, err)
+		}
+		if goal.Deleted {
+			return TaskParent{}, fmt.Errorf("%w: goal %s is deleted", ErrInvalidParent, parent.ID)
 		}
 	default:
 		return TaskParent{}, fmt.Errorf("%w: unknown parent type %q", ErrInvalidParent, parent.Type)

@@ -47,6 +47,20 @@ type Store interface {
 	Projects(ctx context.Context, includeArchived bool) ([]Project, error)
 	TrashProjects(ctx context.Context) ([]Project, error)
 
+	CreateGoal(ctx context.Context, goal Goal) error
+	GetGoal(ctx context.Context, id string) (Goal, error)
+	UpdateGoal(ctx context.Context, goal Goal, op OutboxOp) error
+	DeleteGoalCascade(ctx context.Context, goal Goal, logs []GoalLog) error
+	RestoreGoalCascade(ctx context.Context, goal Goal, logs []GoalLog) error
+	PurgeGoal(ctx context.Context, goal Goal, logs []GoalLog) error
+	Goals(ctx context.Context, includeArchived bool) ([]Goal, error)
+	CreateGoalLog(ctx context.Context, log GoalLog) error
+	GetGoalLog(ctx context.Context, id string) (GoalLog, error)
+	UpdateGoalLog(ctx context.Context, log GoalLog, op OutboxOp) error
+	GoalLogs(ctx context.Context, goalID string, includeDeleted bool) ([]GoalLog, error)
+	GoalTasks(ctx context.Context, goalID string, includeDeleted bool) ([]Task, error)
+	GoalProjects(ctx context.Context, goalID string, includeDeleted bool) ([]Project, error)
+
 	GetSetting(ctx context.Context, key string) (string, error)
 	SetSetting(ctx context.Context, key, value string) error
 

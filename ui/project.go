@@ -82,6 +82,9 @@ func (a *App) reloadProjects() {
 		return
 	}
 	a.projects.Set(projects)
+	if goalID, ok := goalIDFromView(a.view.Peek()); ok {
+		a.loadGoalDetail(goalID)
+	}
 }
 
 func (a *App) projectSection() {

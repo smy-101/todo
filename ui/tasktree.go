@@ -80,15 +80,22 @@ func (a *App) buildRows(all []core.Task, view string, collapsed []string, showCo
 		collapsedSet[id] = true
 	}
 	var out []taskRowItem
+	rootType, rootID := "", ""
 	if projectID, ok := projectIDFromView(view); ok {
+		rootType, rootID = core.ParentProject, projectID
+	}
+	if goalID, ok := goalIDFromView(view); ok {
+		rootType, rootID = core.ParentGoal, goalID
+	}
+	if rootType != "" {
 		children := make(map[string][]core.Task)
 		var roots []core.Task
 		for _, task := range all {
 			switch task.ParentType {
 			case core.ParentTask:
 				children[task.ParentID] = append(children[task.ParentID], task)
-			case core.ParentProject:
-				if task.ParentID == projectID {
+			default:
+				if task.ParentType == rootType && task.ParentID == rootID {
 					roots = append(roots, task)
 				}
 			}
@@ -310,8 +317,10 @@ func (a *App) reorderRows(rows []int, to int) {
 	if len(rows) == 0 {
 		return
 	}
-	if _, ok := projectIDFromView(view); !ok && view != viewInbox {
-		return
+	if _, ok := projectIDFromView(view); !ok {
+		if _, ok := goalIDFromView(view); !ok && view != viewInbox {
+			return
+		}
 	}
 	items := a.buildRows(a.tasks.Peek(), view, a.collapsed.Peek(), a.showCompleted.Peek())
 	if rows[0] < 0 || rows[0] >= len(items) {
