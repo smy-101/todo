@@ -118,6 +118,13 @@ func (h *harness) trash() []core.Task {
 	return tasks
 }
 
+func (h *harness) noUntracked() {
+	h.t.Helper()
+	if u := h.tt.Untracked(); len(u) > 0 {
+		h.t.Errorf("signals read once, outside any binding, at %v", u)
+	}
+}
+
 func titles(tasks []core.Task) []string {
 	out := make([]string, len(tasks))
 	for i, task := range tasks {
@@ -155,9 +162,7 @@ func TestShellStartsWithThreeColumnsAndEmptyInbox(t *testing.T) {
 	if list.X+list.W > details.X+1 {
 		t.Errorf("list %v overlaps the details panel %v", list, details)
 	}
-	if u := h.tt.Untracked(); len(u) > 0 {
-		t.Errorf("signals read once, outside any binding, at %v", u)
-	}
+	h.noUntracked()
 }
 
 func TestEnterCreatesTaskInlineAndPersists(t *testing.T) {
@@ -188,9 +193,7 @@ func TestEnterCreatesTaskInlineAndPersists(t *testing.T) {
 	if got, want := titles(h.inbox()), []string{"买牛奶", "写周报"}; !slices.Equal(got, want) {
 		t.Fatalf("inbox titles after blur = %v, want %v", got, want)
 	}
-	if u := h.tt.Untracked(); len(u) > 0 {
-		t.Errorf("signals read once, outside any binding, at %v", u)
-	}
+	h.noUntracked()
 
 	h.restart()
 	for _, title := range []string{"买牛奶", "写周报"} {
@@ -219,9 +222,7 @@ func TestDoubleClickTitleEditsInPlaceAndPersists(t *testing.T) {
 	if got, want := titles(h.inbox()), []string{"买豆浆"}; !slices.Equal(got, want) {
 		t.Fatalf("inbox titles = %v, want %v", got, want)
 	}
-	if u := h.tt.Untracked(); len(u) > 0 {
-		t.Errorf("signals read once, outside any binding, at %v", u)
-	}
+	h.noUntracked()
 
 	h.restart()
 	if !h.tt.HasText("买豆浆") {
@@ -260,9 +261,7 @@ func TestDetailsPanelEditsNotesAndCollapses(t *testing.T) {
 	if !h.tt.HasText(wantNotes) {
 		t.Errorf("texts %q, want the notes kept after reopening", h.tt.Texts())
 	}
-	if u := h.tt.Untracked(); len(u) > 0 {
-		t.Errorf("signals read once, outside any binding, at %v", u)
-	}
+	h.noUntracked()
 
 	h.restart()
 	if err := h.tt.Click("买牛奶"); err != nil {
@@ -309,9 +308,7 @@ func TestSpaceCompletesTaskInPlaceAndHidesWhenToggled(t *testing.T) {
 	if !h.tt.HasText("买牛奶") {
 		t.Errorf("completed row missing after showing completed again; texts %q", h.tt.Texts())
 	}
-	if u := h.tt.Untracked(); len(u) > 0 {
-		t.Errorf("signals read once, outside any binding, at %v", u)
-	}
+	h.noUntracked()
 }
 
 func TestDeleteSoftDeletesTaskFromList(t *testing.T) {
@@ -334,9 +331,7 @@ func TestDeleteSoftDeletesTaskFromList(t *testing.T) {
 	if !h.tt.HasText("收件箱是空的") {
 		t.Errorf("texts %q, want the empty state after deleting the only task", h.tt.Texts())
 	}
-	if u := h.tt.Untracked(); len(u) > 0 {
-		t.Errorf("signals read once, outside any binding, at %v", u)
-	}
+	h.noUntracked()
 
 	h.restart()
 	if h.tt.HasText("买牛奶") {

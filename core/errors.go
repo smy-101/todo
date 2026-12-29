@@ -11,4 +11,6 @@ var (
 	// ErrPurgeTooEarly reports that an entity has not spent 30 days in the
 	// Trash yet and cannot be permanently deleted.
 	ErrPurgeTooEarly = errors.New("core: cannot purge before 30 days in trash")
+	// ErrEmptyTitle reports that a Task title is empty or only whitespace.
+	ErrEmptyTitle = errors.New("core: task title is empty")
 )

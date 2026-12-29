@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	mui "github.com/egoist/mygo/ui"
@@ -156,6 +154,8 @@ func (a *App) installShortcuts() {
 
 func (a *App) selectView(id string) {
 	if id == viewInbox {
+		// Inbox is the only enabled view until ticket 04; the sidebar follows
+		// the shortcut through the same signal.
 		a.view.Set(viewInbox)
 	}
 }
@@ -199,6 +199,8 @@ func (a *App) listPane(shown *mui.Memo[[]core.Task]) {
 		list.Children(func() {
 			mui.Text("收件箱是空的，按 Enter 新建任务").Style(emptyStyle)
 		})
+		// Enter creates a new row even while the list has focus; OnActivate is
+		// left to the double-click that edits the title in place.
 		list.OnKey(func(ev mui.KeyEvent) bool {
 			if ev.Key == mui.KeyEnter && ev.Mods == 0 {
 				a.startCreating()
@@ -225,18 +227,12 @@ func (a *App) taskRow(task core.Task, _ mui.ListRow) {
 	done := task.CompletedAt != nil
 	title := mui.NewSignal(task.Title)
 	mui.Watch(title.Get, func(value, _ string) {
-		trimmed := strings.TrimSpace(value)
-		if trimmed == task.Title {
-			if value != task.Title {
-				title.Set(task.Title)
-			}
+		if value == task.Title {
 			return
 		}
-		if trimmed == "" {
+		if err := a.rename(task.ID, value); err != nil {
 			title.Set(task.Title)
-			return
 		}
-		a.rename(task.ID, trimmed)
 	})
 	mui.EditableText(title).
 		Style(s.Grow(1), s.MinWidth(0), s.When(done,
@@ -289,15 +285,14 @@ func (a *App) commitDraft() {
 	if !a.creating.Peek() {
 		return
 	}
-	text := strings.TrimSpace(a.draft.Peek())
+	text := a.draft.Peek()
 	a.creating.Set(false)
 	a.draft.Set("")
-	if text == "" {
-		return
-	}
 	task, err := a.svc.CreateTask(context.Background(), core.NewTask{Title: text})
 	if err != nil {
-		log.Printf("ui: create task: %v", err)
+		if !errors.Is(err, core.ErrEmptyTitle) {
+			log.Printf("ui: create task: %v", err)
+		}
 		return
 	}
 	a.reload()
@@ -334,16 +329,16 @@ func (a *App) persistNotes(text string) {
 	a.replaceTask(updated)
 }
 
-func (a *App) rename(id, title string) {
-	if title == "" {
-		return
-	}
+func (a *App) rename(id, title string) error {
 	updated, err := a.svc.UpdateTask(context.Background(), id, core.TaskPatch{Title: &title})
 	if err != nil {
-		log.Printf("ui: update title: %v", err)
-		return
+		if !errors.Is(err, core.ErrEmptyTitle) {
+			log.Printf("ui: update title: %v", err)
+		}
+		return err
 	}
 	a.replaceTask(updated)
+	return nil
 }
 
 func (a *App) completeSelected() {
@@ -410,36 +405,9 @@ func tasksEqual(a, b []core.Task) bool {
 		return false
 	}
 	for i := range a {
-		if !sameTask(a[i], b[i]) {
+		if !a[i].Equal(b[i]) {
 			return false
 		}
 	}
 	return true
-}
-
-func sameTask(a, b core.Task) bool {
-	return a.ID == b.ID &&
-		a.Title == b.Title &&
-		a.Notes == b.Notes &&
-		a.ParentType == b.ParentType &&
-		a.ParentID == b.ParentID &&
-		a.PlannedDate == b.PlannedDate &&
-		a.Deadline == b.Deadline &&
-		a.SortOrder == b.SortOrder &&
-		a.RolloverCount == b.RolloverCount &&
-		a.RepeatRule == b.RepeatRule &&
-		a.SeriesID == b.SeriesID &&
-		a.CreatedAt.Equal(b.CreatedAt) &&
-		a.UpdatedAt.Equal(b.UpdatedAt) &&
-		a.UpdatedByDeviceID == b.UpdatedByDeviceID &&
-		a.Deleted == b.Deleted &&
-		sameTimePtr(a.CompletedAt, b.CompletedAt) &&
-		sameTimePtr(a.DeletedAt, b.DeletedAt)
-}
-
-func sameTimePtr(a, b *time.Time) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Equal(*b)
 }

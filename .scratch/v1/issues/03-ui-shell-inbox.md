@@ -25,3 +25,4 @@
 - 主程序：根目录 `main.go` 打开 `os.UserCacheDir()/todo/todo.db`（Windows 即 `%LOCALAPPDATA%\todo\`），注入真实时钟并启动窗口；界面使用 mygo 默认主题随系统切换暗色/亮色，全部可见文字为简体中文。
 - 测试：`ui/shell_test.go` 以真 SQLite + 真 `core` + `ui.NewTester` 覆盖空状态与三栏几何、Enter / 失焦新建与重启持久化、双击标题行内编辑、详情备注编辑与持久化、折叠 / 展开、Space 完成与显示 / 隐藏已完成、Delete 软删除；`core/task_test.go` 覆盖 `InboxWithCompleted` 顺序与过滤。`go test ./...`、`go vet ./...` 全绿。
 - 中文 IME 沿用原型关 01 的 `TextInput` / `TextArea` 组件；Windows 实机候选窗、预编辑与撤销在 14 的手工清单中复验。
+- 复核修正：标题 trim / 拒绝空标题下沉到 `core`（`ErrEmptyTitle`，附 core 测试），UI 只回滚输入；`InboxWithCompleted` 测试补一条后续未完成项以验证已完成行确实留在原位；store 两个收件箱查询共用一个 helper；`core.Task.Equal` 归 core 维护供 UI 比较。

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"todo/internal/uuid"
@@ -30,6 +31,34 @@ type Task struct {
 	DeletedAt         *time.Time
 }
 
+// Equal reports whether two Tasks hold the same field values.
+func (t Task) Equal(other Task) bool {
+	return t.ID == other.ID &&
+		t.Title == other.Title &&
+		t.Notes == other.Notes &&
+		t.ParentType == other.ParentType &&
+		t.ParentID == other.ParentID &&
+		t.PlannedDate == other.PlannedDate &&
+		t.Deadline == other.Deadline &&
+		t.SortOrder == other.SortOrder &&
+		t.RolloverCount == other.RolloverCount &&
+		t.RepeatRule == other.RepeatRule &&
+		t.SeriesID == other.SeriesID &&
+		t.CreatedAt.Equal(other.CreatedAt) &&
+		t.UpdatedAt.Equal(other.UpdatedAt) &&
+		t.UpdatedByDeviceID == other.UpdatedByDeviceID &&
+		t.Deleted == other.Deleted &&
+		equalTimePtr(t.CompletedAt, other.CompletedAt) &&
+		equalTimePtr(t.DeletedAt, other.DeletedAt)
+}
+
+func equalTimePtr(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
 // NewTask is the input for creating a Task.
 type NewTask struct {
 	Title string
@@ -43,8 +72,14 @@ type TaskPatch struct {
 	Notes *string
 }
 
-// CreateTask creates an uncategorised, dateless Task in the Inbox.
+// CreateTask creates an uncategorised, dateless Task in the Inbox. The title
+// is trimmed, and a title that is empty or only whitespace is refused with
+// ErrEmptyTitle.
 func (s *Service) CreateTask(ctx context.Context, in NewTask) (Task, error) {
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		return Task{}, fmt.Errorf("core: create task: %w", ErrEmptyTitle)
+	}
 	sortOrder, err := s.store.NextTaskSortOrder(ctx)
 	if err != nil {
 		return Task{}, err
@@ -52,7 +87,7 @@ func (s *Service) CreateTask(ctx context.Context, in NewTask) (Task, error) {
 	now := s.nowUTC()
 	task := Task{
 		ID:                uuid.New(),
-		Title:             in.Title,
+		Title:             title,
 		Notes:             in.Notes,
 		SortOrder:         sortOrder,
 		CreatedAt:         now,
@@ -84,8 +119,16 @@ func (s *Service) changeTask(ctx context.Context, id string, op OutboxOp, change
 	return task, nil
 }
 
-// UpdateTask edits an existing Task's title and/or notes.
+// UpdateTask edits an existing Task's title and/or notes. A title is trimmed,
+// and one that is empty or only whitespace is refused with ErrEmptyTitle.
 func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch) (Task, error) {
+	if patch.Title != nil {
+		title := strings.TrimSpace(*patch.Title)
+		if title == "" {
+			return Task{}, fmt.Errorf("core: update task: %w", ErrEmptyTitle)
+		}
+		patch.Title = &title
+	}
 	return s.changeTask(ctx, id, OpUpdate, func(task *Task, _ time.Time) bool {
 		if patch.Title != nil {
 			task.Title = *patch.Title

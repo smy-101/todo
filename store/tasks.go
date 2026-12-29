@@ -73,26 +73,24 @@ func (s *Store) UpdateTask(ctx context.Context, task core.Task, op core.OutboxOp
 
 // InboxTasks returns uncategorised, unfinished Tasks in Order.
 func (s *Store) InboxTasks(ctx context.Context) ([]core.Task, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+taskColumns+` FROM task
-		 WHERE deleted = 0 AND completed_at IS NULL
-		   AND parent_type IS NULL AND planned_date IS NULL
-		 ORDER BY sort_order, created_at, id`)
-	if err != nil {
-		return nil, fmt.Errorf("store: query inbox: %w", err)
-	}
-	defer rows.Close()
-	return scanTasks(rows)
+	return s.inboxTasks(ctx, false)
 }
 
 // InboxAllTasks returns uncategorised, dateless Tasks in Order, completed
 // ones included.
 func (s *Store) InboxAllTasks(ctx context.Context) ([]core.Task, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+taskColumns+` FROM task
+	return s.inboxTasks(ctx, true)
+}
+
+func (s *Store) inboxTasks(ctx context.Context, includeCompleted bool) ([]core.Task, error) {
+	query := `SELECT ` + taskColumns + ` FROM task
 		 WHERE deleted = 0
-		   AND parent_type IS NULL AND planned_date IS NULL
-		 ORDER BY sort_order, created_at, id`)
+		   AND parent_type IS NULL AND planned_date IS NULL`
+	if !includeCompleted {
+		query += ` AND completed_at IS NULL`
+	}
+	query += ` ORDER BY sort_order, created_at, id`
+	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("store: query inbox: %w", err)
 	}

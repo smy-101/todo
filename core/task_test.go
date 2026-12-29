@@ -392,6 +392,7 @@ func TestInboxWithCompletedKeepsCompletedTasksInPlace(t *testing.T) {
 	first := f.createTask("未完成")
 	second := f.createTask("已完成")
 	third := f.createTask("已删除")
+	fourth := f.createTask("后面的未完成")
 	if _, err := f.svc.CompleteTask(t.Context(), second.ID); err != nil {
 		t.Fatalf("complete task: %v", err)
 	}
@@ -403,7 +404,7 @@ func TestInboxWithCompletedKeepsCompletedTasksInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inbox: %v", err)
 	}
-	if got, want := taskIDs(inbox), []string{first.ID}; !slices.Equal(got, want) {
+	if got, want := taskIDs(inbox), []string{first.ID, fourth.ID}; !slices.Equal(got, want) {
 		t.Errorf("inbox ids = %v, want only the unfinished %v", got, want)
 	}
 
@@ -411,7 +412,7 @@ func TestInboxWithCompletedKeepsCompletedTasksInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inbox with completed: %v", err)
 	}
-	if got, want := taskIDs(all), []string{first.ID, second.ID}; !slices.Equal(got, want) {
+	if got, want := taskIDs(all), []string{first.ID, second.ID, fourth.ID}; !slices.Equal(got, want) {
 		t.Fatalf("inbox with completed ids = %v, want %v", got, want)
 	}
 	if all[0].CompletedAt != nil {
@@ -420,4 +421,48 @@ func TestInboxWithCompletedKeepsCompletedTasksInPlace(t *testing.T) {
 	if all[1].CompletedAt == nil {
 		t.Errorf("second task completed_at = nil, want the completion time")
 	}
+	if all[2].CompletedAt != nil {
+		t.Errorf("fourth task completed_at = %v, want nil", all[2].CompletedAt)
+	}
+}
+
+func TestTaskTitleIsTrimmedAndMustNotBeBlank(t *testing.T) {
+	f := newFixture(t)
+
+	created, err := f.svc.CreateTask(t.Context(), core.NewTask{Title: "  买牛奶  "})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	if created.Title != "买牛奶" {
+		t.Errorf("title = %q, want trimmed 买牛奶", created.Title)
+	}
+
+	if _, err := f.svc.CreateTask(t.Context(), core.NewTask{Title: "   "}); !errors.Is(err, core.ErrEmptyTitle) {
+		t.Fatalf("create blank title: err = %v, want ErrEmptyTitle", err)
+	}
+	if got, want := taskIDs(mustInbox(t, f)), []string{created.ID}; !slices.Equal(got, want) {
+		t.Errorf("inbox ids = %v, want %v", got, want)
+	}
+
+	blank := "  "
+	if _, err := f.svc.UpdateTask(t.Context(), created.ID, core.TaskPatch{Title: &blank}); !errors.Is(err, core.ErrEmptyTitle) {
+		t.Fatalf("update blank title: err = %v, want ErrEmptyTitle", err)
+	}
+	padded := "  写周报  "
+	updated, err := f.svc.UpdateTask(t.Context(), created.ID, core.TaskPatch{Title: &padded})
+	if err != nil {
+		t.Fatalf("update title: %v", err)
+	}
+	if updated.Title != "写周报" {
+		t.Errorf("updated title = %q, want trimmed 写周报", updated.Title)
+	}
+}
+
+func mustInbox(t *testing.T, f *fixture) []core.Task {
+	t.Helper()
+	tasks, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	return tasks
 }
