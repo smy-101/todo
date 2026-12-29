@@ -81,10 +81,10 @@ func (a *App) trashTaskRow(task core.Task) {
 		mui.Text(task.Title).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
 		mui.Text(trashDeletedLabel(task.DeletedAt)).Style(mutedStyle, s.NoShrink(true))
 		mui.Button("恢复").
-			Label("恢复："+task.Title).
+			Label("恢复：" + task.Title).
 			OnClick(func() { a.restoreTrashTask(task.ID) })
 		mui.Button("彻底清除").
-			Label("彻底清除："+task.Title).
+			Label("彻底清除：" + task.Title).
 			Disabled(!a.svc.CanPurge(task.DeletedAt)).
 			OnClick(func() { a.purgeTrashTask(task.ID) })
 	})
@@ -96,10 +96,10 @@ func (a *App) trashProjectRow(project core.Project) {
 		mui.Text(project.Title).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
 		mui.Text(trashDeletedLabel(project.DeletedAt)).Style(mutedStyle, s.NoShrink(true))
 		mui.Button("恢复").
-			Label("恢复："+project.Title).
+			Label("恢复：" + project.Title).
 			OnClick(func() { a.restoreTrashProject(project.ID) })
 		mui.Button("彻底清除").
-			Label("彻底清除："+project.Title).
+			Label("彻底清除：" + project.Title).
 			Disabled(!a.svc.CanPurge(project.DeletedAt)).
 			OnClick(func() { a.purgeTrashProject(project.ID) })
 	})
@@ -111,10 +111,10 @@ func (a *App) trashGoalRow(goal core.Goal) {
 		mui.Text(goal.Title).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
 		mui.Text(trashDeletedLabel(goal.DeletedAt)).Style(mutedStyle, s.NoShrink(true))
 		mui.Button("恢复").
-			Label("恢复："+goal.Title).
+			Label("恢复：" + goal.Title).
 			OnClick(func() { a.restoreTrashGoal(goal.ID) })
 		mui.Button("彻底清除").
-			Label("彻底清除："+goal.Title).
+			Label("彻底清除：" + goal.Title).
 			Disabled(!a.svc.CanPurge(goal.DeletedAt)).
 			OnClick(func() { a.purgeTrashGoal(goal.ID) })
 	})

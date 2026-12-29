@@ -20,13 +20,34 @@ type Store struct {
 	deviceID string
 }
 
+// basePragmas are what every connection sets besides synchronous: a busy
+// timeout and the write-ahead log (ADR-0002).
+const basePragmas = "?_pragma=busy_timeout(5000)" +
+	"&_pragma=journal_mode(WAL)"
+
 // Open opens (and if needed creates) the database at path, applies pending
-// migrations and ensures this installation has a device id.
+// migrations and ensures this installation has a device id. Commits are
+// fsynced (synchronous=FULL), so a committed write survives a power loss.
 func Open(path string) (*Store, error) {
+	return open(path, basePragmas+"&_pragma=synchronous(FULL)")
+}
+
+// OpenEphemeral opens (and if needed creates) the database at path like
+// Open, except that commits are not fsynced (synchronous=NORMAL): writing a
+// throwaway data set of thousands of rows, as todo -seed and the
+// performance-test fixtures do, takes seconds instead of minutes. The
+// database stays consistent if the process dies; only a power loss or an OS
+// crash can lose the last commits, which is why the app itself opens with
+// Open. The setting lasts as long as the connection; the file is the same.
+func OpenEphemeral(path string) (*Store, error) {
+	return open(path, basePragmas+"&_pragma=synchronous(NORMAL)")
+}
+
+func open(path, pragmas string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("store: create data directory: %w", err)
 	}
-	db, err := sql.Open("sqlite", dsn(path))
+	db, err := sql.Open("sqlite", dsn(path, pragmas))
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
@@ -83,11 +104,8 @@ func (s *Store) ensureDevice() error {
 	}
 }
 
-func dsn(path string) string {
-	return "file:" + filepath.ToSlash(path) +
-		"?_pragma=busy_timeout(5000)" +
-		"&_pragma=journal_mode(WAL)" +
-		"&_pragma=synchronous(FULL)"
+func dsn(path, pragmas string) string {
+	return "file:" + filepath.ToSlash(path) + pragmas
 }
 
 func formatTime(t time.Time) string {

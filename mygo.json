@@ -1,0 +1,6 @@
+{
+  "name": "Todo",
+  "identifier": "dev.shimy.todo",
+  "version": "1.0.0",
+  "out": "build"
+}

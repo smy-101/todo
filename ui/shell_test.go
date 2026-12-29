@@ -10,6 +10,7 @@ import (
 	mui "github.com/egoist/mygo/ui"
 
 	"todo/core"
+	"todo/internal/seed"
 	"todo/store"
 	appui "todo/ui"
 )
@@ -31,6 +32,14 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessSeeded(t, 0)
+}
+
+// newHarnessSeeded is newHarness over a data directory that already holds n
+// example Tasks made by the seed `todo -seed` runs, placed against the
+// harness's clock; 0 is the empty Inbox.
+func newHarnessSeeded(t *testing.T, n int) *harness {
+	t.Helper()
 	dir := t.TempDir()
 	h := &harness{
 		t:              t,
@@ -39,6 +48,15 @@ func newHarness(t *testing.T) *harness {
 		now:            time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC),
 		host:           &fakeAttachmentHost{},
 		sys:            newFakeSystemHost(dir),
+	}
+	if n > 0 {
+		if _, err := seed.Run(context.Background(), seed.Options{
+			N:   n,
+			Dir: dir,
+			Now: func() time.Time { return h.now },
+		}); err != nil {
+			t.Fatalf("seed %d tasks: %v", n, err)
+		}
 	}
 	h.start()
 	t.Cleanup(h.close)

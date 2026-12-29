@@ -29,3 +29,6 @@ Thumbs.db
 
 # mygo build 的打包产物（go tool mygo build）
 /build/
+
+# scripts/build-windows.sh 解出来的 NSIS（Debian .deb，勿提交二进制）
+/.tools/
