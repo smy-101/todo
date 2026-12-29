@@ -1,0 +1,6 @@
+# Repo-pinned toolchain. Global mise config also pins go 1.27.5; this file
+# makes the pin travel with the repo so `mise install` yields the exact
+# version mygo ≥1.0 requires (Go 1.27+) and the one the Windows artifacts
+# are built with.
+[tools]
+go = "1.27.5"

@@ -26,3 +26,6 @@
 *~
 .DS_Store
 Thumbs.db
+
+# mygo build 的打包产物（go tool mygo build）
+/build/
