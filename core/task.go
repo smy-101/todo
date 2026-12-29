@@ -66,10 +66,12 @@ type NewTask struct {
 }
 
 // TaskPatch describes the fields of a Task to change. Nil fields stay as they
-// are.
+// are. A date field pointing at the empty string clears that date.
 type TaskPatch struct {
-	Title *string
-	Notes *string
+	Title       *string
+	Notes       *string
+	PlannedDate *string
+	Deadline    *string
 }
 
 // CreateTask creates an uncategorised, dateless Task in the Inbox. The title
@@ -119,8 +121,11 @@ func (s *Service) changeTask(ctx context.Context, id string, op OutboxOp, change
 	return task, nil
 }
 
-// UpdateTask edits an existing Task's title and/or notes. A title is trimmed,
-// and one that is empty or only whitespace is refused with ErrEmptyTitle.
+// UpdateTask edits an existing Task's title, notes, Planned Date and/or
+// Deadline. A title is trimmed, and one that is empty or only whitespace is
+// refused with ErrEmptyTitle. Dates are local calendar days written as
+// YYYY-MM-DD; a date that is neither empty nor valid is refused with
+// ErrInvalidDate.
 func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch) (Task, error) {
 	if patch.Title != nil {
 		title := strings.TrimSpace(*patch.Title)
@@ -129,12 +134,32 @@ func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch) (T
 		}
 		patch.Title = &title
 	}
+	if patch.PlannedDate != nil {
+		date, err := normalizeDate(*patch.PlannedDate)
+		if err != nil {
+			return Task{}, fmt.Errorf("core: update task: %w", err)
+		}
+		patch.PlannedDate = &date
+	}
+	if patch.Deadline != nil {
+		date, err := normalizeDate(*patch.Deadline)
+		if err != nil {
+			return Task{}, fmt.Errorf("core: update task: %w", err)
+		}
+		patch.Deadline = &date
+	}
 	return s.changeTask(ctx, id, OpUpdate, func(task *Task, _ time.Time) bool {
 		if patch.Title != nil {
 			task.Title = *patch.Title
 		}
 		if patch.Notes != nil {
 			task.Notes = *patch.Notes
+		}
+		if patch.PlannedDate != nil {
+			task.PlannedDate = *patch.PlannedDate
+		}
+		if patch.Deadline != nil {
+			task.Deadline = *patch.Deadline
 		}
 		return true
 	})

@@ -13,4 +13,7 @@ var (
 	ErrPurgeTooEarly = errors.New("core: cannot purge before 30 days in trash")
 	// ErrEmptyTitle reports that a Task title is empty or only whitespace.
 	ErrEmptyTitle = errors.New("core: task title is empty")
+	// ErrInvalidDate reports that a date is not a local calendar day written
+	// as YYYY-MM-DD.
+	ErrInvalidDate = errors.New("core: date is not YYYY-MM-DD")
 )

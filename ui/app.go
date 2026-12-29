@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 
 	s "github.com/egoist/mygo/style"
 	mui "github.com/egoist/mygo/ui"
@@ -15,10 +16,17 @@ import (
 // Service is the part of core the shell calls. *core.Service satisfies it.
 type Service interface {
 	InboxWithCompleted(ctx context.Context) ([]core.Task, error)
+	Today(ctx context.Context) ([]core.Task, error)
+	TodayDate() string
+	TaskOverdue(task core.Task) bool
+	TaskPlannedOverdue(task core.Task) bool
+	TaskDeadlineOverdue(task core.Task) bool
 	CreateTask(ctx context.Context, in core.NewTask) (core.Task, error)
 	UpdateTask(ctx context.Context, id string, patch core.TaskPatch) (core.Task, error)
 	CompleteTask(ctx context.Context, id string) (core.Task, error)
 	DeleteTask(ctx context.Context, id string) (core.Task, error)
+	Reschedule(ctx context.Context, id string, days int) (core.Task, error)
+	RescheduleOverdueToToday(ctx context.Context) ([]core.Task, error)
 }
 
 const (
@@ -64,6 +72,8 @@ var (
 	mutedStyle        = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	listStyle         = s.Of(s.Grow(1), s.Height(0), s.MinHeight(120))
 	rowStyle          = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(6, 8), s.Radius(6))
+	taskRowStyle      = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))
+	detailDatesStyle  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))
 	emptyStyle        = s.Of(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Padding(12))
 	draftRowStyle     = s.Of(
 		s.Direction(s.Horizontal),
@@ -126,6 +136,7 @@ func (a *App) View() {
 	a.installShortcuts()
 	mui.Watch(a.selected.Get, a.loadNotesFor)
 	mui.Watch(a.notes.Get, func(text, _ string) { a.persistNotes(text) })
+	mui.Watch(a.view.Get, func(id, _ string) { a.loadView(id) })
 
 	mui.Column().Style(pageStyle).Children(func() {
 		mui.Split(a.sidebarWidth, a.sidebarPane, func() {
@@ -146,6 +157,8 @@ func (a *App) installShortcuts() {
 	mui.Shortcut(0, mui.KeyEnter, a.startCreating)
 	mui.Shortcut(0, mui.KeySpace, a.completeSelected)
 	mui.Shortcut(0, mui.KeyDelete, a.deleteSelected)
+	mui.Shortcut(mui.Cmd, mui.KeyRight, func() { a.rescheduleSelected(1) })
+	mui.Shortcut(mui.Cmd, mui.KeyLeft, func() { a.rescheduleSelected(-1) })
 	for i, id := range viewIDs {
 		key := viewKeys[i]
 		mui.Shortcut(mui.Cmd, key, func() { a.selectView(id) })
@@ -153,18 +166,20 @@ func (a *App) installShortcuts() {
 }
 
 func (a *App) selectView(id string) {
-	if id == viewInbox {
-		// Inbox is the only enabled view until ticket 04; the sidebar follows
-		// the shortcut through the same signal.
-		a.view.Set(viewInbox)
+	if id != viewInbox && id != viewToday {
+		return
 	}
+	if a.view.Peek() == id {
+		return
+	}
+	a.view.Set(id)
 }
 
 func (a *App) sidebarPane() {
 	mui.Sidebar(a.view, func() {
 		mui.SidebarSection("视图", nil, func() {
 			mui.SidebarItem(viewInbox, nil, "收件箱")
-			mui.SidebarItem(viewToday, nil, "今天").Disabled(true)
+			mui.SidebarItem(viewToday, nil, "今天")
 			mui.SidebarItem(viewWeek, nil, "本周").Disabled(true)
 			mui.SidebarItem(viewMonth, nil, "本月").Disabled(true)
 			mui.SidebarItem(viewAnytime, nil, "随时").Disabled(true)
@@ -179,7 +194,10 @@ func (a *App) sidebarPane() {
 func (a *App) listPane(shown *mui.Memo[[]core.Task]) {
 	mui.Column().Style(listPaneStyle).Children(func() {
 		mui.Row().Style(headerRowStyle).Children(func() {
-			mui.Text("收件箱").Style(headingStyle)
+			mui.Text(func() string { return a.viewHeading() }).Style(headingStyle)
+			mui.Show(func() bool { return a.view.Get() == viewToday }, func() {
+				mui.Button("把逾期的改到今天").OnClick(a.rescheduleOverdueToToday)
+			})
 			mui.Spacer()
 			mui.Checkbox(a.showCompleted, "显示已完成")
 			mui.Button(func() string {
@@ -197,7 +215,7 @@ func (a *App) listPane(shown *mui.Memo[[]core.Task]) {
 			Label("任务列表").
 			Style(listStyle)
 		list.Children(func() {
-			mui.Text("收件箱是空的，按 Enter 新建任务").Style(emptyStyle)
+			mui.Text(func() string { return a.emptyListText() }).Style(emptyStyle)
 		})
 		// Enter creates a new row even while the list has focus; OnActivate is
 		// left to the double-click that edits the title in place.
@@ -225,6 +243,7 @@ func (a *App) listPane(shown *mui.Memo[[]core.Task]) {
 
 func (a *App) taskRow(task core.Task, _ mui.ListRow) {
 	done := task.CompletedAt != nil
+	overdue := a.svc.TaskOverdue(task)
 	title := mui.NewSignal(task.Title)
 	mui.Watch(title.Get, func(value, _ string) {
 		if value == task.Title {
@@ -234,23 +253,45 @@ func (a *App) taskRow(task core.Task, _ mui.ListRow) {
 			title.Set(task.Title)
 		}
 	})
-	mui.EditableText(title).
-		Style(s.Grow(1), s.MinWidth(0), s.When(done,
-			s.Strikethrough(true),
-			s.TextColor(s.Palette.TextMuted),
-		))
+	mui.Row().Style(taskRowStyle).Children(func() {
+		mui.EditableText(title).
+			Style(s.Grow(1), s.MinWidth(0),
+				s.When(done,
+					s.Strikethrough(true),
+					s.TextColor(s.Palette.TextMuted),
+				),
+				s.When(overdue, s.TextColor(s.Palette.Danger)),
+			)
+		if overdue {
+			mui.Text("逾期").Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.NoShrink(true))
+		}
+		a.dateField(task.ID, datePlanned, dateFieldLabel(datePlanned, task))
+		a.dateField(task.ID, dateDeadline, dateFieldLabel(dateDeadline, task))
+	})
 }
 
 func (a *App) detailsPane() {
+	selectedIDs := mui.NewMemoFunc(func() []string {
+		if id := a.selected.Get(); id != "" {
+			return []string{id}
+		}
+		return nil
+	}, slices.Equal)
 	mui.Column().Style(detailsPaneStyle).Children(func() {
 		mui.Text("详情").Style(detailsTitleStyle)
 		mui.Show(func() bool { return a.selected.Get() != "" }, func() {
-			mui.Text(func() string {
-				if task, ok := a.taskByID(a.selected.Get()); ok {
-					return task.Title
-				}
-				return ""
-			}).Style(s.FontWeight(s.Semibold), s.NoWrap(true))
+			mui.For(selectedIDs, func(id string) string { return id }, func(id string) {
+				mui.Text(func() string {
+					if task, ok := a.taskByID(id); ok {
+						return task.Title
+					}
+					return ""
+				}).Style(s.FontWeight(s.Semibold), s.NoWrap(true))
+				mui.Row().Style(detailDatesStyle).Children(func() {
+					a.dateField(id, datePlanned, "计划日")
+					a.dateField(id, dateDeadline, "截止日")
+				})
+			})
 			mui.Text("备注").Style(mutedStyle)
 			mui.TextArea(a.notes).
 				Label("备注").
@@ -372,12 +413,42 @@ func (a *App) deleteSelected() {
 }
 
 func (a *App) reload() {
-	tasks, err := a.svc.InboxWithCompleted(context.Background())
+	a.loadView(a.view.Peek())
+}
+
+func (a *App) loadView(id string) {
+	tasks, err := a.tasksForView(id)
 	if err != nil {
-		log.Printf("ui: reload inbox: %v", err)
+		log.Printf("ui: reload view %q: %v", id, err)
 		return
 	}
 	a.tasks.Set(tasks)
+	if selected := a.selected.Peek(); selected != "" {
+		if !slices.ContainsFunc(tasks, func(task core.Task) bool { return task.ID == selected }) {
+			a.selected.Set("")
+		}
+	}
+}
+
+func (a *App) tasksForView(id string) ([]core.Task, error) {
+	if id == viewToday {
+		return a.svc.Today(context.Background())
+	}
+	return a.svc.InboxWithCompleted(context.Background())
+}
+
+func (a *App) viewHeading() string {
+	if a.view.Get() == viewToday {
+		return "今天"
+	}
+	return "收件箱"
+}
+
+func (a *App) emptyListText() string {
+	if a.view.Get() == viewToday {
+		return "今天没有要做的任务，按 Enter 新建任务"
+	}
+	return "收件箱是空的，按 Enter 新建任务"
 }
 
 func (a *App) replaceTask(task core.Task) {
@@ -393,6 +464,15 @@ func (a *App) replaceTask(task core.Task) {
 
 func (a *App) taskByID(id string) (core.Task, bool) {
 	for _, task := range a.tasks.Get() {
+		if task.ID == id {
+			return task, true
+		}
+	}
+	return core.Task{}, false
+}
+
+func (a *App) peekTaskByID(id string) (core.Task, bool) {
+	for _, task := range a.tasks.Peek() {
 		if task.ID == id {
 			return task, true
 		}

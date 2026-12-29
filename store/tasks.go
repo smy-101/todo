@@ -98,6 +98,36 @@ func (s *Store) inboxTasks(ctx context.Context, includeCompleted bool) ([]core.T
 	return scanTasks(rows)
 }
 
+// TodayTasks returns unfinished Tasks whose Planned Date is no later than
+// today, in Order. Whether a Task is overdue and how overdue Tasks sort are
+// the core's rules.
+func (s *Store) TodayTasks(ctx context.Context, today string) ([]core.Task, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+taskColumns+` FROM task
+		 WHERE deleted = 0 AND completed_at IS NULL
+		   AND planned_date IS NOT NULL AND planned_date <= ?
+		 ORDER BY sort_order, created_at, id`, today)
+	if err != nil {
+		return nil, fmt.Errorf("store: query today: %w", err)
+	}
+	defer rows.Close()
+	return scanTasks(rows)
+}
+
+// UnfinishedTasks returns every unfinished Task in Order. The core filters
+// it for rules such as which Tasks are overdue.
+func (s *Store) UnfinishedTasks(ctx context.Context) ([]core.Task, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+taskColumns+` FROM task
+		 WHERE deleted = 0 AND completed_at IS NULL
+		 ORDER BY sort_order, created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: query unfinished: %w", err)
+	}
+	defer rows.Close()
+	return scanTasks(rows)
+}
+
 // CompletedTasks returns completed Tasks, most recently completed first.
 func (s *Store) CompletedTasks(ctx context.Context) ([]core.Task, error) {
 	rows, err := s.db.QueryContext(ctx,
