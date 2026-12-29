@@ -1,7 +1,4 @@
-// Package platform is the thin OS wrapper around mygo's desktop APIs: the
-// persistent tray icon, the global Quick Capture shortcut, and later
-// notifications, file dialogs, opening files and autostart. Business rules
-// live in core; this package only wires the OS to callbacks.
+// The persistent tray icon with its 打开主窗口 / 快速捕获 / 退出 menu.
 package platform
 
 import (

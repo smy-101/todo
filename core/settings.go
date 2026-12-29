@@ -16,12 +16,21 @@ const (
 	WeekStartSaturday WeekStart = "saturday"
 )
 
-// weekStartSettingKey is the setting row holding the week-start day.
-const weekStartSettingKey = "week_start"
-
-// globalHotkeySettingKey is the setting row holding the global Quick Capture
-// shortcut.
-const globalHotkeySettingKey = "global_hotkey"
+// Setting keys of the setting rows holding the user's preferences. The rows
+// are local to this installation and never reach the outbox.
+const (
+	// weekStartSettingKey is the setting row holding the week-start day.
+	weekStartSettingKey = "week_start"
+	// globalHotkeySettingKey is the setting row holding the global Quick Capture
+	// shortcut.
+	globalHotkeySettingKey = "global_hotkey"
+	// autostartSettingKey is the setting row holding whether the app launches at
+	// login, as "1" or "0".
+	autostartSettingKey = "autostart"
+	// deadlineNotifySettingKey is the setting row holding whether the morning
+	// Deadline notification is on, as "1" or "0".
+	deadlineNotifySettingKey = "deadline_notify"
+)
 
 // DefaultGlobalHotkey is the global shortcut a fresh install binds to Quick
 // Capture.
@@ -71,15 +80,28 @@ type Settings struct {
 	// GlobalHotkey is the system-wide accelerator that opens Quick Capture.
 	// The default is Alt+Space.
 	GlobalHotkey string
+	// Autostart says the app launches at login. The default is on.
+	Autostart bool
+	// DeadlineNotify says a system notification goes out on the morning of a
+	// Task's Deadline. The default is on.
+	DeadlineNotify bool
 }
 
-// defaultSettings is what a fresh install starts from: weeks begin on Monday
-// and Quick Capture is bound to Alt+Space.
+// defaultSettings is what a fresh install starts from: weeks begin on Monday,
+// Quick Capture is bound to Alt+Space, the app launches at login and Deadline
+// notifications are on.
 func defaultSettings() Settings {
-	return Settings{WeekStart: WeekStartMonday, GlobalHotkey: DefaultGlobalHotkey}
+	return Settings{
+		WeekStart:      WeekStartMonday,
+		GlobalHotkey:   DefaultGlobalHotkey,
+		Autostart:      true,
+		DeadlineNotify: true,
+	}
 }
 
-// Settings returns the user's settings, with defaults filled in.
+// Settings returns the user's settings, with defaults filled in. A setting
+// row that was never written, or that holds a value the app does not
+// understand, yields its default.
 func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	settings := defaultSettings()
 	rawWeekStart, err := s.store.GetSetting(ctx, weekStartSettingKey)
@@ -97,9 +119,19 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	if err != nil {
 		return Settings{}, fmt.Errorf("core: read settings: %w", err)
 	}
-	if rawHotkey != "" {
-		settings.GlobalHotkey = rawHotkey
+	if hotkey, err := ValidateGlobalHotkey(rawHotkey); err == nil {
+		settings.GlobalHotkey = hotkey
 	}
+	autostart, err := boolSetting(ctx, s.store, autostartSettingKey, settings.Autostart)
+	if err != nil {
+		return Settings{}, fmt.Errorf("core: read settings: %w", err)
+	}
+	settings.Autostart = autostart
+	deadlineNotify, err := boolSetting(ctx, s.store, deadlineNotifySettingKey, settings.DeadlineNotify)
+	if err != nil {
+		return Settings{}, fmt.Errorf("core: read settings: %w", err)
+	}
+	settings.DeadlineNotify = deadlineNotify
 	return settings, nil
 }
 
@@ -117,16 +149,157 @@ func (s *Service) SetWeekStart(ctx context.Context, weekStart WeekStart) (Settin
 }
 
 // SetGlobalHotkey changes the global Quick Capture accelerator and persists
-// it. The accelerator is trimmed; an empty one is refused with
-// ErrInvalidGlobalHotkey. Accelerator syntax is mygo's (e.g. "Alt+Space"),
-// which the app checks when it registers the shortcut.
+// it. The accelerator is trimmed and checked with ValidateGlobalHotkey; one
+// that does not pass is refused with ErrInvalidGlobalHotkey. Registering the
+// accelerator with the system is the caller's job (platform); core only
+// stores it.
 func (s *Service) SetGlobalHotkey(ctx context.Context, accelerator string) (Settings, error) {
-	trimmed := strings.TrimSpace(accelerator)
-	if trimmed == "" {
-		return Settings{}, fmt.Errorf("core: set global hotkey: %w", ErrInvalidGlobalHotkey)
+	hotkey, err := ValidateGlobalHotkey(accelerator)
+	if err != nil {
+		return Settings{}, fmt.Errorf("core: set global hotkey: %w", err)
 	}
-	if err := s.store.SetSetting(ctx, globalHotkeySettingKey, trimmed); err != nil {
+	if err := s.store.SetSetting(ctx, globalHotkeySettingKey, hotkey); err != nil {
 		return Settings{}, fmt.Errorf("core: set global hotkey: %w", err)
 	}
 	return s.Settings(ctx)
+}
+
+// SetAutostart turns launching at login on or off and persists it. Writing
+// the OS entry is the caller's job (platform); core only stores the choice.
+func (s *Service) SetAutostart(ctx context.Context, enabled bool) (Settings, error) {
+	if err := s.store.SetSetting(ctx, autostartSettingKey, formatBoolSetting(enabled)); err != nil {
+		return Settings{}, fmt.Errorf("core: set autostart: %w", err)
+	}
+	return s.Settings(ctx)
+}
+
+// SetDeadlineNotify turns the morning Deadline notification on or off and
+// persists it. The change takes effect at the next check.
+func (s *Service) SetDeadlineNotify(ctx context.Context, enabled bool) (Settings, error) {
+	if err := s.store.SetSetting(ctx, deadlineNotifySettingKey, formatBoolSetting(enabled)); err != nil {
+		return Settings{}, fmt.Errorf("core: set deadline notify: %w", err)
+	}
+	return s.Settings(ctx)
+}
+
+// hotkeyModifiers are the modifier names an accelerator accepts, in any
+// case: mygo's accelerator syntax, which GlobalShortcut.Register parses.
+var hotkeyModifiers = map[string]bool{
+	"command": true, "cmd": true, "super": true, "meta": true, "win": true,
+	"control": true, "ctrl": true,
+	"commandorcontrol": true, "cmdorctrl": true,
+	"alt": true, "option": true, "altgr": true,
+	"shift": true,
+}
+
+// hotkeyNamedKeys are the named keys an accelerator accepts besides single
+// characters and F1–F24.
+var hotkeyNamedKeys = map[string]bool{
+	"plus": true, "comma": true, "space": true, "tab": true, "capslock": true,
+	"numlock": true, "scrolllock": true, "backspace": true, "delete": true,
+	"del": true, "insert": true, "ins": true, "return": true, "enter": true,
+	"up": true, "down": true, "left": true, "right": true, "home": true,
+	"end": true, "pageup": true, "pagedown": true, "escape": true, "esc": true,
+	"volumeup": true, "volumedown": true, "volumemute": true,
+	"medianexttrack": true, "mediaprevioustrack": true, "mediastop": true,
+	"mediaplaypause": true, "printscreen": true, "numdec": true, "numadd": true,
+	"numsub": true, "nummult": true, "numdiv": true,
+}
+
+// ValidateGlobalHotkey checks that accelerator is a global hotkey the app can
+// bind, in mygo's accelerator syntax ("Alt+Space", "Ctrl+Alt+K", "F9"): one
+// or more known modifiers, then a key that is a single character, a named key
+// or F1–F24. A global hotkey swallows its key in every application, so the
+// key must have a modifier other than Shift, or be a function key. It returns
+// the trimmed accelerator, or ErrInvalidGlobalHotkey.
+func ValidateGlobalHotkey(accelerator string) (string, error) {
+	trimmed := strings.TrimSpace(accelerator)
+	invalid := fmt.Errorf("%w: %q", ErrInvalidGlobalHotkey, accelerator)
+	if trimmed == "" {
+		return "", invalid
+	}
+	parts := strings.Split(trimmed, "+")
+	if strings.HasSuffix(trimmed, "++") {
+		parts = append(parts[:len(parts)-2], "+")
+	} else if trimmed == "+" {
+		parts = []string{"+"}
+	}
+	var (
+		modifiers int
+		shiftOnly = true
+	)
+	for i, raw := range parts {
+		part := strings.TrimSpace(raw)
+		if part == "" {
+			return "", invalid
+		}
+		last := i == len(parts)-1
+		if !last {
+			if !hotkeyModifiers[strings.ToLower(part)] {
+				return "", invalid
+			}
+			modifiers++
+			if strings.ToLower(part) != "shift" {
+				shiftOnly = false
+			}
+			continue
+		}
+		if isFunctionKey(part) {
+			break
+		}
+		if !isHotkeyKey(part) || modifiers == 0 || shiftOnly {
+			return "", invalid
+		}
+	}
+	return trimmed, nil
+}
+
+// isHotkeyKey reports whether part names a key an accelerator can end with.
+func isHotkeyKey(part string) bool {
+	lower := strings.ToLower(part)
+	if len([]rune(part)) == 1 || hotkeyNamedKeys[lower] {
+		return true
+	}
+	return isFunctionKey(part) || isNumericKeypadKey(lower)
+}
+
+// isFunctionKey reports whether part is F1 to F24.
+func isFunctionKey(part string) bool {
+	lower := strings.ToLower(part)
+	if len(lower) < 2 || lower[0] != 'f' {
+		return false
+	}
+	var n int
+	if _, err := fmt.Sscanf(lower[1:], "%d", &n); err != nil || n < 1 || n > 24 {
+		return false
+	}
+	return fmt.Sprint(n) == lower[1:]
+}
+
+// isNumericKeypadKey reports whether lower is num0 to num9.
+func isNumericKeypadKey(lower string) bool {
+	return strings.HasPrefix(lower, "num") && len(lower) == 4 && lower[3] >= '0' && lower[3] <= '9'
+}
+
+// boolSetting reads the "1" / "0" setting row key; a row that was never
+// written, or holds anything else, yields fallback.
+func boolSetting(ctx context.Context, store Store, key string, fallback bool) (bool, error) {
+	raw, err := store.GetSetting(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	switch raw {
+	case "1":
+		return true, nil
+	case "0":
+		return false, nil
+	}
+	return fallback, nil
+}
+
+func formatBoolSetting(enabled bool) string {
+	if enabled {
+		return "1"
+	}
+	return "0"
 }

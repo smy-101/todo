@@ -29,10 +29,14 @@ func (MygoShortcuts) Unregister(accelerator string) {
 
 // Hotkey owns the single global shortcut that opens Quick Capture. Bind
 // replaces the accelerator the app has registered so a settings change can
-// rebind it later.
+// rebind it later, and Pause releases it while the user records a new one.
 type Hotkey struct {
 	registrar ShortcutRegistrar
-	active    string
+	// active is the accelerator bound, or the empty string while none is;
+	// while paused it is the accelerator Resume binds again.
+	active string
+	fn     func()
+	paused bool
 }
 
 // NewHotkey builds a Hotkey over registrar.
@@ -42,31 +46,76 @@ func NewHotkey(registrar ShortcutRegistrar) *Hotkey {
 
 // Bind registers accelerator and points it at fn, releasing the accelerator
 // bound before. An empty accelerator or one the system refuses returns an
-// error and leaves nothing bound.
+// error; a refused one leaves the accelerator bound before registered again
+// (paused again when it was paused), or nothing bound when there was none.
 func (h *Hotkey) Bind(accelerator string, fn func()) error {
 	if accelerator == "" {
 		return errors.New("platform: global hotkey is empty")
 	}
-	if h.active != "" {
-		h.registrar.Unregister(h.active)
-		h.active = ""
+	previous, previousFn, wasPaused := h.active, h.fn, h.paused
+	if previous != "" && !wasPaused {
+		h.registrar.Unregister(previous)
 	}
+	h.active, h.fn, h.paused = "", nil, false
 	if err := h.registrar.Register(accelerator, fn); err != nil {
+		if previous != "" {
+			if wasPaused {
+				h.active, h.fn, h.paused = previous, previousFn, true
+			} else if h.registrar.Register(previous, previousFn) == nil {
+				h.active, h.fn = previous, previousFn
+			}
+		}
 		return err
 	}
-	h.active = accelerator
+	h.active, h.fn = accelerator, fn
 	return nil
 }
 
-// Active returns the accelerator currently bound, or the empty string.
+// Rebind replaces the bound accelerator, keeping the callback it opens.
+func (h *Hotkey) Rebind(accelerator string) error {
+	if h.fn == nil {
+		return errors.New("platform: global hotkey is not bound yet")
+	}
+	return h.Bind(accelerator, h.fn)
+}
+
+// Pause releases the bound accelerator so a shortcut recorder in the app
+// hears the keys the system would otherwise run the hotkey on. Resume binds
+// it again.
+func (h *Hotkey) Pause() {
+	if h.active != "" && !h.paused {
+		h.registrar.Unregister(h.active)
+		h.paused = true
+	}
+}
+
+// Resume binds the accelerator Pause released again. It does nothing while
+// nothing is paused; a system that refuses the accelerator leaves nothing
+// bound.
+func (h *Hotkey) Resume() error {
+	if !h.paused {
+		return nil
+	}
+	h.paused = false
+	if h.active == "" {
+		return nil
+	}
+	if err := h.registrar.Register(h.active, h.fn); err != nil {
+		h.active, h.fn = "", nil
+		return err
+	}
+	return nil
+}
+
+// Active returns the accelerator bound, or the empty string.
 func (h *Hotkey) Active() string {
 	return h.active
 }
 
 // Close releases the bound accelerator.
 func (h *Hotkey) Close() {
-	if h.active != "" {
+	if h.active != "" && !h.paused {
 		h.registrar.Unregister(h.active)
-		h.active = ""
 	}
+	h.active, h.fn, h.paused = "", nil, false
 }

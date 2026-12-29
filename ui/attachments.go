@@ -175,13 +175,13 @@ func (a *App) pickAttachments() {
 		return
 	}
 	if a.host == nil {
-		a.showAttachmentNotice("无法选择文件", "未配置文件选择器")
+		a.showNotice("无法选择文件", "未配置文件选择器")
 		return
 	}
 	paths, err := a.host.PickFiles()
 	if err != nil {
 		log.Printf("ui: pick attachment files: %v", err)
-		a.showAttachmentNotice("无法选择文件", err.Error())
+		a.showNotice("无法选择文件", err.Error())
 		return
 	}
 	if len(paths) == 0 {
@@ -196,7 +196,7 @@ func (a *App) pasteImage() {
 		return
 	}
 	if a.host == nil {
-		a.showAttachmentNotice("无法粘贴图片", "剪贴板不可用")
+		a.showNotice("无法粘贴图片", "剪贴板不可用")
 		return
 	}
 	data, err := a.host.ReadClipboardImage()
@@ -204,7 +204,7 @@ func (a *App) pasteImage() {
 		if err != nil {
 			log.Printf("ui: read clipboard image: %v", err)
 		}
-		a.showAttachmentNotice("无法粘贴图片", "剪贴板里没有图片")
+		a.showNotice("无法粘贴图片", "剪贴板里没有图片")
 		return
 	}
 	in := core.NewAttachment{
@@ -252,10 +252,10 @@ func (a *App) handleAddAttachmentError(taskID string, in core.NewAttachment, err
 	}
 	log.Printf("ui: add attachment: %v", err)
 	if errors.Is(err, core.ErrAttachmentMissing) {
-		a.showAttachmentNotice("无法添加附件", "原文件不存在："+in.Path)
+		a.showNotice("无法添加附件", "原文件不存在："+in.Path)
 		return
 	}
-	a.showAttachmentNotice("无法添加附件", err.Error())
+	a.showNotice("无法添加附件", err.Error())
 }
 
 func (a *App) showNextLargePrompt() {
@@ -305,19 +305,19 @@ func (a *App) openAttachment(attachment core.Attachment) {
 			if detail == "" {
 				detail = attachment.OriginalName
 			}
-			a.showAttachmentNotice("无法打开附件", "原文件不存在："+detail)
+			a.showNotice("无法打开附件", "原文件不存在："+detail)
 			return
 		}
-		a.showAttachmentNotice("无法打开附件", err.Error())
+		a.showNotice("无法打开附件", err.Error())
 		return
 	}
 	if a.host == nil {
-		a.showAttachmentNotice("无法打开附件", "未配置默认程序打开")
+		a.showNotice("无法打开附件", "未配置默认程序打开")
 		return
 	}
 	if err := a.host.OpenFile(path); err != nil {
 		log.Printf("ui: open attachment %s: %v", attachment.ID, err)
-		a.showAttachmentNotice("无法打开附件", err.Error())
+		a.showNotice("无法打开附件", err.Error())
 	}
 }
 
@@ -329,10 +329,10 @@ func (a *App) switchAttachmentMode(attachment core.Attachment) {
 	if _, err := a.svc.UpdateAttachmentMode(context.Background(), attachment.ID, target); err != nil {
 		log.Printf("ui: switch attachment mode: %v", err)
 		if errors.Is(err, core.ErrAttachmentMissing) {
-			a.showAttachmentNotice("无法切换模式", "原文件不存在："+attachment.SourcePath)
+			a.showNotice("无法切换模式", "原文件不存在："+attachment.SourcePath)
 			return
 		}
-		a.showAttachmentNotice("无法切换模式", err.Error())
+		a.showNotice("无法切换模式", err.Error())
 		return
 	}
 	if taskID := a.selected.Peek(); taskID != "" {
@@ -340,15 +340,14 @@ func (a *App) switchAttachmentMode(attachment core.Attachment) {
 	}
 }
 
-func (a *App) showAttachmentNotice(title, message string) {
-	a.attachmentNoticeTop.Set(title)
-	a.attachmentNoticeMsg.Set(message)
-	a.attachmentNotice.Set(true)
+func (a *App) showNotice(title, message string) {
+	a.noticeTop.Set(title)
+	a.noticeMsg.Set(message)
+	a.notice.Set(true)
 }
 
-// attachmentDialogs are the two prompts the Attachment area raises: the
-// confirmation for a file over 50 MB, and a notice such as a linked
-// Attachment whose original file is missing.
+// attachmentDialogs is the prompt the Attachment area raises: the
+// confirmation for a file over 50 MB.
 func (a *App) attachmentDialogs() {
 	mui.AlertDialog(
 		a.largePrompt,
@@ -359,11 +358,5 @@ func (a *App) attachmentDialogs() {
 		},
 		mui.AlertButton{Label: "仍然添加", OnClick: a.confirmLargeAttachment},
 		mui.AlertButton{Label: "取消", OnClick: a.cancelLargeAttachment},
-	)
-	mui.AlertDialog(
-		a.attachmentNotice,
-		a.attachmentNoticeTop,
-		a.attachmentNoticeMsg,
-		mui.AlertButton{Label: "知道了"},
 	)
 }

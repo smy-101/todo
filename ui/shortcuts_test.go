@@ -19,13 +19,13 @@ func TestQuestionMarkOpensShortcutDialogListingEveryShortcut(t *testing.T) {
 	for _, keys := range []string{
 		"Enter", "Space", "Ctrl+E", "Delete",
 		"Ctrl+1…6", "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6",
-		"Ctrl+F", "Ctrl+→", "Ctrl+←", "Ctrl+V", "?", "Esc",
+		"Ctrl+F", "Ctrl+→", "Ctrl+←", "Ctrl+V", "Ctrl+,", "Ctrl+Alt+B", "?", "Esc",
 	} {
 		if !h.tt.HasExactText(keys) {
 			t.Errorf("shortcut dialog missing key %q; texts %q", keys, h.tt.Texts())
 		}
 	}
-	for _, action := range []string{"新建任务", "完成选中任务", "编辑选中任务标题", "软删除选中任务", "搜索当前列表"} {
+	for _, action := range []string{"新建任务", "完成选中任务", "编辑选中任务标题", "软删除选中任务", "搜索当前列表", "打开设置", "备份数据到 zip"} {
 		if !h.tt.HasText(action) {
 			t.Errorf("shortcut dialog missing action %q; texts %q", action, h.tt.Texts())
 		}

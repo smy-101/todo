@@ -166,9 +166,9 @@ func (a *App) rolloverOverdue() {
 	a.reload()
 }
 
-// weekStartSelect is the interim week-start setting control shown while a
-// periodic view is open, until the settings window arrives. Changing it takes
-// effect at once.
+// weekStartSelect is the week-start setting control. It sits in the header
+// of a periodic view for a quick change and in the settings window; both
+// edit the one setting, and a change takes effect at once.
 func (a *App) weekStartSelect() mui.Element {
 	return mui.SelectNamed(a.weekStart, weekStartOptions, weekStartName).
 		Label("周起始日").

@@ -25,6 +25,7 @@ type harness struct {
 	svc            *core.Service
 	app            *appui.App
 	host           *fakeAttachmentHost
+	sys            *fakeSystemHost
 	tt             *mui.Tester
 }
 
@@ -37,6 +38,7 @@ func newHarness(t *testing.T) *harness {
 		attachmentsDir: filepath.Join(dir, "attachments"),
 		now:            time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC),
 		host:           &fakeAttachmentHost{},
+		sys:            newFakeSystemHost(dir),
 	}
 	h.start()
 	t.Cleanup(h.close)
@@ -63,6 +65,7 @@ func (h *harness) start() {
 		_ = st.Close()
 		h.t.Fatalf("new app: %v", err)
 	}
+	app.SetSystemHost(h.sys)
 	h.store, h.svc, h.app = st, svc, app
 	h.tt = mui.NewTester(app.View, 1100, 720)
 }

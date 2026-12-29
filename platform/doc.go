@@ -1,6 +1,6 @@
-// Package platform is the thin OS wrapper (tray, global hotkey, notifications,
-// file dialogs, open with default app, autostart). The tray icon, global Quick
-// Capture shortcut and Attachment file dialog / clipboard image / default-app
-// open live here; notifications and autostart arrive with the tickets that
-// need them.
+// Package platform is the thin OS wrapper around mygo's desktop APIs: the
+// persistent tray icon, the menu bar, the global Quick Capture shortcut,
+// notifications, the login item, file dialogs, opening files and the
+// clipboard. Business rules live in core; this package only wires the OS to
+// callbacks.
 package platform

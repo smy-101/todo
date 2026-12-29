@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"slices"
 	"time"
@@ -42,6 +43,11 @@ type Service interface {
 	RolloverAllOverdue(ctx context.Context) ([]core.Task, error)
 	Settings(ctx context.Context) (core.Settings, error)
 	SetWeekStart(ctx context.Context, weekStart core.WeekStart) (core.Settings, error)
+	SetGlobalHotkey(ctx context.Context, accelerator string) (core.Settings, error)
+	SetAutostart(ctx context.Context, enabled bool) (core.Settings, error)
+	SetDeadlineNotify(ctx context.Context, enabled bool) (core.Settings, error)
+	DueDeadlineNotifications(ctx context.Context) ([]core.Task, error)
+	Backup(ctx context.Context, w io.Writer) error
 	PreviewQuickCapture(text string) core.QuickCapturePreview
 	QuickCapture(ctx context.Context, text string) (core.Task, error)
 
@@ -198,16 +204,32 @@ type App struct {
 	// taking a Reorder row drag can move that Task to a Project.
 	lastDraggedTask string
 
-	host                AttachmentHost
-	attachments         *mui.Signal[[]core.Attachment]
-	thumbnails          map[string]*mui.Bitmap
-	linkNewAttachments  *mui.Signal[bool]
-	largePrompt         *mui.Signal[bool]
-	largePromptName     *mui.Signal[string]
-	pendingLarge        []pendingAttachment
-	attachmentNotice    *mui.Signal[bool]
-	attachmentNoticeTop *mui.Signal[string]
-	attachmentNoticeMsg *mui.Signal[string]
+	host               AttachmentHost
+	attachments        *mui.Signal[[]core.Attachment]
+	thumbnails         map[string]*mui.Bitmap
+	linkNewAttachments *mui.Signal[bool]
+	largePrompt        *mui.Signal[bool]
+	largePromptName    *mui.Signal[string]
+	pendingLarge       []pendingAttachment
+	notice             *mui.Signal[bool]
+	noticeTop          *mui.Signal[string]
+	noticeMsg          *mui.Signal[string]
+
+	// system is the OS side of the settings window and Backup; nil leaves
+	// those actions reporting that no host is configured.
+	system         SystemHost
+	settingsOpen   *mui.Signal[bool]
+	settingsError  *mui.Signal[string]
+	globalHotkey   *mui.Signal[mui.KeyShortcut]
+	autostart      *mui.Signal[bool]
+	deadlineNotify *mui.Signal[bool]
+	// dataDir is the data directory shown read-only in the settings window.
+	dataDir string
+	// backupBusy is set while a Backup runs, so a second request does not
+	// open another dialog. Main thread only.
+	backupBusy bool
+	// ctx is the main window's context, taken as its view is made.
+	ctx *mui.Context
 
 	goals             *mui.Signal[[]core.Goal]
 	archivedGoals     *mui.Signal[[]core.Goal]
@@ -272,9 +294,14 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 		linkNewAttachments:    mui.NewSignal(false),
 		largePrompt:           mui.NewSignal(false),
 		largePromptName:       mui.NewSignal(""),
-		attachmentNotice:      mui.NewSignal(false),
-		attachmentNoticeTop:   mui.NewSignal(""),
-		attachmentNoticeMsg:   mui.NewSignal(""),
+		notice:                mui.NewSignal(false),
+		noticeTop:             mui.NewSignal(""),
+		noticeMsg:             mui.NewSignal(""),
+		settingsOpen:          mui.NewSignal(false),
+		settingsError:         mui.NewSignal(""),
+		globalHotkey:          mui.NewSignal(mui.KeyShortcut{}),
+		autostart:             mui.NewSignal(settings.Autostart),
+		deadlineNotify:        mui.NewSignal(settings.DeadlineNotify),
 		tasks:                 mui.NewSignalFunc(tasks, tasksEqual),
 		sections:              mui.NewSignalFunc[[]core.TaskSection](nil, sectionsEqual),
 		review:                mui.NewSignalFunc(core.WeeklyReview{}, weeklyReviewEqual),
@@ -336,6 +363,9 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 
 // View is the window's view: the three-pane shell.
 func (a *App) View() {
+	// Kept for what starts outside the window's handlers, as the menu bar's
+	// 备份…, and needs to post its result back to them.
+	a.ctx = mui.Current()
 	rows := mui.NewMemoFunc(a.visibleRows, rowItemsEqual)
 	a.installShortcuts()
 	mui.Watch(a.selected.Get, a.onSelectedChange)
@@ -360,7 +390,9 @@ func (a *App) View() {
 			Style(s.Width(s.Fill), s.Height(s.Fill))
 		a.completeProjectPrompt()
 		a.attachmentDialogs()
+		a.noticeDialog()
 		a.goalFormDialog()
+		a.settingsDialog()
 		a.shortcutsDialog()
 	})
 }
@@ -371,6 +403,8 @@ func (a *App) installShortcuts() {
 	mui.Shortcut(0, mui.KeyDelete, a.deleteSelected)
 	mui.Shortcut(mui.Cmd, mui.KeyE, a.editSelected)
 	mui.Shortcut(mui.Cmd, mui.KeyF, a.openSearch)
+	mui.Shortcut(mui.Cmd, mui.KeyComma, a.OpenSettings)
+	mui.Shortcut(mui.Cmd|mui.Alt, mui.KeyB, a.Backup)
 	mui.Shortcut(mui.Shift, mui.KeySlash, a.toggleShortcuts)
 	mui.Shortcut(0, mui.KeyEscape, a.closeSearch)
 	mui.Shortcut(mui.Cmd, mui.KeyV, a.pasteImage)

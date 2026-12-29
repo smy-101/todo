@@ -26,6 +26,8 @@ var shortcutHelpEntries = []shortcutHelpEntry{
 	{Keys: "Ctrl+→", Action: "计划日后移一天"},
 	{Keys: "Ctrl+←", Action: "计划日前移一天"},
 	{Keys: "Ctrl+V", Action: "粘贴图片为附件"},
+	{Keys: "Ctrl+,", Action: "打开设置"},
+	{Keys: "Ctrl+Alt+B", Action: "备份数据到 zip"},
 	{Keys: "?", Action: "打开或关闭快捷键帮助"},
 	{Keys: "Esc", Action: "关闭搜索或浮层"},
 }

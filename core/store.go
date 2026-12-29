@@ -65,6 +65,7 @@ type Store interface {
 
 	GetSetting(ctx context.Context, key string) (string, error)
 	SetSetting(ctx context.Context, key, value string) error
+	Snapshot(ctx context.Context, path string) error
 
 	CreateAttachment(ctx context.Context, attachment Attachment) error
 	GetAttachment(ctx context.Context, id string) (Attachment, error)
