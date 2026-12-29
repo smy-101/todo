@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"todo/core"
 )
@@ -75,6 +76,40 @@ func (s *Store) TaskAttachments(ctx context.Context, taskID string, includeDelet
 	}
 	defer rows.Close()
 	return scanAttachments(rows)
+}
+
+// AttachmentNamesForTasks returns the OriginalName of every live Attachment on
+// the named Tasks, keyed by Task id, in creation order. Tasks without live
+// Attachments are absent from the map.
+func (s *Store) AttachmentNamesForTasks(ctx context.Context, taskIDs []string) (map[string][]string, error) {
+	names := make(map[string][]string)
+	if len(taskIDs) == 0 {
+		return names, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(taskIDs)), ",")
+	args := make([]any, len(taskIDs))
+	for i, id := range taskIDs {
+		args[i] = id
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT task_id, original_name FROM attachment
+		 WHERE deleted = 0 AND task_id IN (`+placeholders+`)
+		 ORDER BY task_id, created_at, id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: query attachment names: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var taskID, name string
+		if err := rows.Scan(&taskID, &name); err != nil {
+			return nil, fmt.Errorf("store: scan attachment name: %w", err)
+		}
+		names[taskID] = append(names[taskID], name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: iterate attachment names: %w", err)
+	}
+	return names, nil
 }
 
 // CountAttachmentsBySHA counts every Attachment record that still references

@@ -491,6 +491,44 @@ func (s *Service) removeBlob(sha string) error {
 	return nil
 }
 
+// taskAttachmentsAll loads every Attachment record, deleted ones included, of
+// the named Tasks. It is used when purging a Task tree or Project/Goal cascade.
+func (s *Service) taskAttachmentsAll(ctx context.Context, tasks []Task) ([]Attachment, error) {
+	var out []Attachment
+	for _, task := range tasks {
+		list, err := s.store.TaskAttachments(ctx, task.ID, true)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, list...)
+	}
+	return out, nil
+}
+
+// purgeBlobs deletes every blob referenced by attachments whose record has
+// already been purged, unless another Attachment record still references the
+// same content hash.
+func (s *Service) purgeBlobs(ctx context.Context, attachments []Attachment) error {
+	seen := make(map[string]bool, len(attachments))
+	for _, attachment := range attachments {
+		if seen[attachment.SHA256] {
+			continue
+		}
+		seen[attachment.SHA256] = true
+		count, err := s.store.CountAttachmentsBySHA(ctx, attachment.SHA256)
+		if err != nil {
+			return fmt.Errorf("count attachments for %s: %w", attachment.SHA256, err)
+		}
+		if count > 0 {
+			continue
+		}
+		if err := s.removeBlob(attachment.SHA256); err != nil {
+			return fmt.Errorf("remove blob %s: %w", attachment.SHA256, err)
+		}
+	}
+	return nil
+}
+
 func blobExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()

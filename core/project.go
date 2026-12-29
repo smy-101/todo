@@ -255,6 +255,49 @@ func (s *Service) RestoreProject(ctx context.Context, id string) (Project, error
 	return project, nil
 }
 
+// PurgeProject permanently deletes a Project, every Task in its tree and their
+// Attachment records from the Trash. It is refused until the Project has spent
+// at least 30 days in the Trash. After the records are gone, blobs no longer
+// referenced by any Attachment are deleted.
+func (s *Service) PurgeProject(ctx context.Context, id string) error {
+	project, err := s.store.GetProject(ctx, id)
+	if err != nil {
+		return fmt.Errorf("core: purge project: %w", err)
+	}
+	if !project.Deleted || project.DeletedAt == nil {
+		return fmt.Errorf("core: purge project %s: %w", id, ErrNotInTrash)
+	}
+	now := s.nowUTC()
+	if now.Before(project.DeletedAt.Add(trashRetention)) {
+		return fmt.Errorf("core: purge project %s: %w", id, ErrPurgeTooEarly)
+	}
+	tasks, err := s.store.ProjectTasks(ctx, id, true)
+	if err != nil {
+		return fmt.Errorf("core: purge project: %w", err)
+	}
+	attachments, err := s.taskAttachmentsAll(ctx, tasks)
+	if err != nil {
+		return fmt.Errorf("core: purge project: %w", err)
+	}
+	project.UpdatedAt = now
+	project.UpdatedByDeviceID = s.deviceID
+	for i := range tasks {
+		tasks[i].UpdatedAt = now
+		tasks[i].UpdatedByDeviceID = s.deviceID
+	}
+	for i := range attachments {
+		attachments[i].UpdatedAt = now
+		attachments[i].UpdatedByDeviceID = s.deviceID
+	}
+	if err := s.store.PurgeProject(ctx, project, tasks, attachments); err != nil {
+		return fmt.Errorf("core: purge project: %w", err)
+	}
+	if err := s.purgeBlobs(ctx, attachments); err != nil {
+		return fmt.Errorf("core: purge project: %w", err)
+	}
+	return nil
+}
+
 // Projects lists live, non-archived Projects, oldest first. Completed
 // Projects stay in the list so the sidebar can group them under "已完成".
 func (s *Service) Projects(ctx context.Context) ([]Project, error) {

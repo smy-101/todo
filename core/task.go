@@ -574,22 +574,8 @@ func (s *Service) PurgeTask(ctx context.Context, id string) error {
 	if err := s.store.PurgeTask(ctx, task, attachments); err != nil {
 		return fmt.Errorf("core: purge task: %w", err)
 	}
-	seen := make(map[string]bool, len(attachments))
-	for _, attachment := range attachments {
-		if seen[attachment.SHA256] {
-			continue
-		}
-		seen[attachment.SHA256] = true
-		count, err := s.store.CountAttachmentsBySHA(ctx, attachment.SHA256)
-		if err != nil {
-			return fmt.Errorf("core: purge task: count attachments for %s: %w", attachment.SHA256, err)
-		}
-		if count > 0 {
-			continue
-		}
-		if err := s.removeBlob(attachment.SHA256); err != nil {
-			return fmt.Errorf("core: purge task: remove blob %s: %w", attachment.SHA256, err)
-		}
+	if err := s.purgeBlobs(ctx, attachments); err != nil {
+		return fmt.Errorf("core: purge task: %w", err)
 	}
 	return nil
 }

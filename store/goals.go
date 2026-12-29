@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"todo/core"
 )
@@ -64,9 +65,10 @@ func (s *Store) UpdateGoal(ctx context.Context, goal core.Goal, op core.OutboxOp
 	return tx.Commit()
 }
 
-// DeleteGoalCascade soft-deletes a Goal and the Goal Logs deleted with it in
-// one transaction, recording each write in the outbox.
-func (s *Store) DeleteGoalCascade(ctx context.Context, goal core.Goal, logs []core.GoalLog) error {
+// DeleteGoalCascade soft-deletes a Goal together with the Goal Logs, Projects
+// and Tasks deleted with it in one transaction, recording each write in the
+// outbox. Attachments of the Tasks are soft-deleted as well.
+func (s *Store) DeleteGoalCascade(ctx context.Context, goal core.Goal, logs []core.GoalLog, projects []core.Project, tasks []core.Task) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin delete goal: %w", err)
@@ -81,12 +83,26 @@ func (s *Store) DeleteGoalCascade(ctx context.Context, goal core.Goal, logs []co
 			return err
 		}
 	}
+	for _, project := range projects {
+		if err := updateProjectTx(ctx, tx, project, core.OpDelete); err != nil {
+			return err
+		}
+	}
+	for _, task := range tasks {
+		if err := updateTaskTx(ctx, tx, task, core.OpDelete); err != nil {
+			return err
+		}
+	}
+	if err := cascadeAttachmentDelete(ctx, tx, tasks, goal.UpdatedAt, goal.UpdatedByDeviceID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
-// RestoreGoalCascade restores a Goal and the Goal Logs deleted with it in one
+// RestoreGoalCascade restores a Goal together with the Goal Logs, Projects and
+// Tasks deleted with it, along with the Attachments deleted with them, in one
 // transaction.
-func (s *Store) RestoreGoalCascade(ctx context.Context, goal core.Goal, logs []core.GoalLog) error {
+func (s *Store) RestoreGoalCascade(ctx context.Context, goal core.Goal, logs []core.GoalLog, projects []core.Project, tasks []core.Task, cascadeDeletedAt time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin restore goal: %w", err)
@@ -101,31 +117,43 @@ func (s *Store) RestoreGoalCascade(ctx context.Context, goal core.Goal, logs []c
 			return err
 		}
 	}
+	for _, project := range projects {
+		if err := updateProjectTx(ctx, tx, project, core.OpRestore); err != nil {
+			return err
+		}
+	}
+	for _, task := range tasks {
+		if err := updateTaskTx(ctx, tx, task, core.OpRestore); err != nil {
+			return err
+		}
+	}
+	if err := cascadeAttachmentRestore(ctx, tx, tasks, cascadeDeletedAt, goal.UpdatedAt, goal.UpdatedByDeviceID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
-// PurgeGoal permanently deletes a Goal, its Goal Logs and records each write
-// in the outbox, in one transaction.
-func (s *Store) PurgeGoal(ctx context.Context, goal core.Goal, logs []core.GoalLog) error {
+// PurgeGoal permanently deletes a Goal, its Goal Logs, assigned Projects, their
+// Tasks and Attachments, recording each write in the outbox, in one
+// transaction.
+func (s *Store) PurgeGoal(ctx context.Context, goal core.Goal, logs []core.GoalLog, projects []core.Project, tasks []core.Task, attachments []core.Attachment) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin purge goal: %w", err)
 	}
 	defer tx.Rollback()
 
-	for _, log := range logs {
-		res, err := tx.ExecContext(ctx, `DELETE FROM goal_log WHERE id = ?`, log.ID)
-		if err != nil {
-			return fmt.Errorf("store: purge goal log: %w", err)
-		}
-		if affected, err := res.RowsAffected(); err != nil {
-			return fmt.Errorf("store: purge goal log rows: %w", err)
-		} else if affected == 0 {
-			return fmt.Errorf("goal log %s: %w", log.ID, core.ErrNotFound)
-		}
-		if err := appendOutbox(ctx, tx, "goal_log", log.ID, core.OpPurge, log, goal.UpdatedAt); err != nil {
-			return err
-		}
+	if err := purgeAttachmentsTx(ctx, tx, attachments, goal.UpdatedAt); err != nil {
+		return err
+	}
+	if err := purgeTasksTx(ctx, tx, tasks, goal.UpdatedAt); err != nil {
+		return err
+	}
+	if err := purgeProjectsTx(ctx, tx, projects, goal.UpdatedAt); err != nil {
+		return err
+	}
+	if err := purgeGoalLogsTx(ctx, tx, logs, goal.UpdatedAt); err != nil {
+		return err
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM goal WHERE id = ?`, goal.ID)
 	if err != nil {
@@ -153,6 +181,19 @@ func (s *Store) Goals(ctx context.Context, includeArchived bool) ([]core.Goal, e
 	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("store: query goals: %w", err)
+	}
+	defer rows.Close()
+	return scanGoals(rows)
+}
+
+// TrashGoals returns soft-deleted Goals, most recently deleted first.
+func (s *Store) TrashGoals(ctx context.Context) ([]core.Goal, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+goalColumns+` FROM goal
+		 WHERE deleted = 1
+		 ORDER BY deleted_at DESC, id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: query trash goals: %w", err)
 	}
 	defer rows.Close()
 	return scanGoals(rows)

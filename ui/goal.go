@@ -123,6 +123,8 @@ func (a *App) goalItem(goal core.Goal) {
 		} else {
 			m.Item("取消归档").OnClick(func() { a.unarchiveGoal(goal.ID) })
 		}
+		m.Separator()
+		m.Item("删除目标").Danger().OnClick(func() { a.deleteGoal(goal.ID) })
 	})
 	item.OnDrop(func(v any, _ mui.Point) {
 		taskID := a.lastDraggedTask
@@ -321,6 +323,20 @@ func (a *App) unarchiveGoal(id string) {
 	if _, err := a.svc.UnarchiveGoal(context.Background(), id); err != nil {
 		log.Printf("ui: unarchive goal: %v", err)
 		return
+	}
+	a.reloadGoals()
+}
+
+func (a *App) deleteGoal(id string) {
+	if _, err := a.svc.DeleteGoal(context.Background(), id); err != nil {
+		log.Printf("ui: delete goal: %v", err)
+		return
+	}
+	if a.view.Peek() == goalViewID(id) {
+		a.selected.Set("")
+		a.view.Set(viewInbox)
+	} else {
+		a.reload()
 	}
 	a.reloadGoals()
 }

@@ -743,8 +743,12 @@ func (s *Service) GoalForTask(ctx context.Context, taskID string) (Goal, bool, e
 	}
 }
 
-// DeleteGoal soft-deletes a Goal together with its live Goal Logs. Deleting a
-// Goal already in the Trash leaves its original deletion time untouched.
+// DeleteGoal soft-deletes a Goal together with its live Goal Logs, its live
+// Projects and their Tasks and Attachments, and the Tasks in its own task tree
+// (with their Subtasks and Attachments), matching Project's cascade. Items
+// deleted earlier on their own keep their original deletion time and are not
+// restored with the Goal. Deleting a Goal already in the Trash leaves its
+// original deletion time untouched.
 func (s *Service) DeleteGoal(ctx context.Context, id string) (Goal, error) {
 	goal, err := s.store.GetGoal(ctx, id)
 	if err != nil {
@@ -757,6 +761,32 @@ func (s *Service) DeleteGoal(ctx context.Context, id string) (Goal, error) {
 	if err != nil {
 		return Goal{}, fmt.Errorf("core: delete goal: %w", err)
 	}
+	projects, err := s.store.GoalProjects(ctx, id, false)
+	if err != nil {
+		return Goal{}, fmt.Errorf("core: delete goal: %w", err)
+	}
+	goalTasks, err := s.store.GoalTasks(ctx, id, false)
+	if err != nil {
+		return Goal{}, fmt.Errorf("core: delete goal: %w", err)
+	}
+	tasks := append([]Task(nil), goalTasks...)
+	seenTasks := make(map[string]bool, len(tasks))
+	for _, task := range tasks {
+		seenTasks[task.ID] = true
+	}
+	for _, project := range projects {
+		projectTasks, err := s.store.ProjectTasks(ctx, project.ID, false)
+		if err != nil {
+			return Goal{}, fmt.Errorf("core: delete goal: %w", err)
+		}
+		for _, task := range projectTasks {
+			if seenTasks[task.ID] {
+				continue
+			}
+			seenTasks[task.ID] = true
+			tasks = append(tasks, task)
+		}
+	}
 	now := s.nowUTC()
 	goal.Deleted = true
 	goal.DeletedAt = &now
@@ -768,14 +798,27 @@ func (s *Service) DeleteGoal(ctx context.Context, id string) (Goal, error) {
 		logs[i].UpdatedAt = now
 		logs[i].UpdatedByDeviceID = s.deviceID
 	}
-	if err := s.store.DeleteGoalCascade(ctx, goal, logs); err != nil {
+	for i := range projects {
+		projects[i].Deleted = true
+		projects[i].DeletedAt = &now
+		projects[i].UpdatedAt = now
+		projects[i].UpdatedByDeviceID = s.deviceID
+	}
+	for i := range tasks {
+		tasks[i].Deleted = true
+		tasks[i].DeletedAt = &now
+		tasks[i].UpdatedAt = now
+		tasks[i].UpdatedByDeviceID = s.deviceID
+	}
+	if err := s.store.DeleteGoalCascade(ctx, goal, logs, projects, tasks); err != nil {
 		return Goal{}, fmt.Errorf("core: delete goal: %w", err)
 	}
 	return goal, nil
 }
 
-// RestoreGoal restores a soft-deleted Goal and the Goal Logs deleted with it.
-// Restoring a Goal that is not in the Trash changes nothing.
+// RestoreGoal restores a soft-deleted Goal together with the Goal Logs,
+// Projects, Tasks and Attachments deleted with it. Restoring a Goal that is not
+// in the Trash changes nothing.
 func (s *Service) RestoreGoal(ctx context.Context, id string) (Goal, error) {
 	goal, err := s.store.GetGoal(ctx, id)
 	if err != nil {
@@ -792,8 +835,16 @@ func (s *Service) RestoreGoal(ctx context.Context, id string) (Goal, error) {
 	if err != nil {
 		return Goal{}, fmt.Errorf("core: restore goal: %w", err)
 	}
+	projects, err := s.store.GoalProjects(ctx, id, true)
+	if err != nil {
+		return Goal{}, fmt.Errorf("core: restore goal: %w", err)
+	}
+	goalTasks, err := s.store.GoalTasks(ctx, id, true)
+	if err != nil {
+		return Goal{}, fmt.Errorf("core: restore goal: %w", err)
+	}
 	now := s.nowUTC()
-	restored := make([]GoalLog, 0, len(logs))
+	restoredLogs := make([]GoalLog, 0, len(logs))
 	for _, log := range logs {
 		if !log.Deleted || log.DeletedAt == nil || !log.DeletedAt.Equal(cascadeAt) {
 			continue
@@ -802,20 +853,59 @@ func (s *Service) RestoreGoal(ctx context.Context, id string) (Goal, error) {
 		log.DeletedAt = nil
 		log.UpdatedAt = now
 		log.UpdatedByDeviceID = s.deviceID
-		restored = append(restored, log)
+		restoredLogs = append(restoredLogs, log)
+	}
+	restoredProjects := make([]Project, 0, len(projects))
+	for _, project := range projects {
+		if !project.Deleted || project.DeletedAt == nil || !project.DeletedAt.Equal(cascadeAt) {
+			continue
+		}
+		project.Deleted = false
+		project.DeletedAt = nil
+		project.UpdatedAt = now
+		project.UpdatedByDeviceID = s.deviceID
+		restoredProjects = append(restoredProjects, project)
+	}
+	restoredTasks := make([]Task, 0, len(goalTasks))
+	seenTasks := make(map[string]bool)
+	appendRestoredTask := func(task Task) bool {
+		if seenTasks[task.ID] || !task.Deleted || task.DeletedAt == nil || !task.DeletedAt.Equal(cascadeAt) {
+			return false
+		}
+		task.Deleted = false
+		task.DeletedAt = nil
+		task.UpdatedAt = now
+		task.UpdatedByDeviceID = s.deviceID
+		seenTasks[task.ID] = true
+		restoredTasks = append(restoredTasks, task)
+		return true
+	}
+	for _, task := range goalTasks {
+		appendRestoredTask(task)
+	}
+	for _, project := range restoredProjects {
+		projectTasks, err := s.store.ProjectTasks(ctx, project.ID, true)
+		if err != nil {
+			return Goal{}, fmt.Errorf("core: restore goal: %w", err)
+		}
+		for _, task := range projectTasks {
+			appendRestoredTask(task)
+		}
 	}
 	goal.Deleted = false
 	goal.DeletedAt = nil
 	goal.UpdatedAt = now
 	goal.UpdatedByDeviceID = s.deviceID
-	if err := s.store.RestoreGoalCascade(ctx, goal, restored); err != nil {
+	if err := s.store.RestoreGoalCascade(ctx, goal, restoredLogs, restoredProjects, restoredTasks, cascadeAt); err != nil {
 		return Goal{}, fmt.Errorf("core: restore goal: %w", err)
 	}
 	return goal, nil
 }
 
-// PurgeGoal permanently deletes a Goal and its Goal Logs from the Trash. It is
-// refused until the Goal has spent at least 30 days in the Trash.
+// PurgeGoal permanently deletes a Goal, its Goal Logs, assigned Projects, their
+// Tasks and their Attachments from the Trash. It is refused until the Goal has
+// spent at least 30 days in the Trash. After the records are gone, blobs no
+// longer referenced by any Attachment are deleted.
 func (s *Service) PurgeGoal(ctx context.Context, id string) error {
 	goal, err := s.store.GetGoal(ctx, id)
 	if err != nil {
@@ -832,9 +922,58 @@ func (s *Service) PurgeGoal(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("core: purge goal: %w", err)
 	}
+	projects, err := s.store.GoalProjects(ctx, id, true)
+	if err != nil {
+		return fmt.Errorf("core: purge goal: %w", err)
+	}
+	goalTasks, err := s.store.GoalTasks(ctx, id, true)
+	if err != nil {
+		return fmt.Errorf("core: purge goal: %w", err)
+	}
+	tasks := append([]Task(nil), goalTasks...)
+	seenTasks := make(map[string]bool, len(tasks))
+	for _, task := range tasks {
+		seenTasks[task.ID] = true
+	}
+	for _, project := range projects {
+		projectTasks, err := s.store.ProjectTasks(ctx, project.ID, true)
+		if err != nil {
+			return fmt.Errorf("core: purge goal: %w", err)
+		}
+		for _, task := range projectTasks {
+			if seenTasks[task.ID] {
+				continue
+			}
+			seenTasks[task.ID] = true
+			tasks = append(tasks, task)
+		}
+	}
+	attachments, err := s.taskAttachmentsAll(ctx, tasks)
+	if err != nil {
+		return fmt.Errorf("core: purge goal: %w", err)
+	}
 	goal.UpdatedAt = now
 	goal.UpdatedByDeviceID = s.deviceID
-	if err := s.store.PurgeGoal(ctx, goal, logs); err != nil {
+	for i := range logs {
+		logs[i].UpdatedAt = now
+		logs[i].UpdatedByDeviceID = s.deviceID
+	}
+	for i := range projects {
+		projects[i].UpdatedAt = now
+		projects[i].UpdatedByDeviceID = s.deviceID
+	}
+	for i := range tasks {
+		tasks[i].UpdatedAt = now
+		tasks[i].UpdatedByDeviceID = s.deviceID
+	}
+	for i := range attachments {
+		attachments[i].UpdatedAt = now
+		attachments[i].UpdatedByDeviceID = s.deviceID
+	}
+	if err := s.store.PurgeGoal(ctx, goal, logs, projects, tasks, attachments); err != nil {
+		return fmt.Errorf("core: purge goal: %w", err)
+	}
+	if err := s.purgeBlobs(ctx, attachments); err != nil {
 		return fmt.Errorf("core: purge goal: %w", err)
 	}
 	return nil

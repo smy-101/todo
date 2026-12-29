@@ -6,6 +6,7 @@ import (
 	"log"
 	"slices"
 	"sort"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	mui "github.com/egoist/mygo/ui"
@@ -63,18 +64,40 @@ type taskDrag struct {
 
 func (a *App) visibleRows() []taskRowItem {
 	view := a.view.Get()
-	if view == viewReview {
+	if view == viewReview || view == viewTrash {
 		return nil
 	}
-	if view == viewWeek || view == viewMonth {
-		return a.sectionRows(view, a.sections.Get())
+	query := strings.TrimSpace(a.searchQuery.Get())
+	if view == viewWeek || view == viewMonth || view == viewCompleted {
+		sections := a.sections.Get()
+		if query != "" {
+			sections = filterSectionsBySearch(sections, a.searchMatchSet())
+		}
+		return a.sectionRows(view, sections)
 	}
-	return a.buildRows(
+	rows := a.buildRows(
 		a.tasks.Get(),
 		view,
 		a.collapsed.Get(),
 		a.showCompleted.Get(),
 	)
+	if query == "" {
+		return rows
+	}
+	hits := a.searchMatchSet()
+	visible := hits
+	_, inProject := projectIDFromView(view)
+	_, inGoal := goalIDFromView(view)
+	if inProject || inGoal {
+		visible = a.treeSearchVisible(hits)
+	}
+	out := make([]taskRowItem, 0, len(rows))
+	for _, row := range rows {
+		if visible[row.Task.ID] {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 func (a *App) buildRows(all []core.Task, view string, collapsed []string, showCompleted bool) []taskRowItem {

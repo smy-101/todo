@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -156,6 +157,51 @@ func (s *Service) Anytime(ctx context.Context) ([]Task, error) {
 		}
 	}
 	return out, nil
+}
+
+// CompletedByWeek lists completed Tasks grouped by the week they were
+// completed in, calculated from the configured week start. Each section's Start
+// and End are the first and last day of that week; weeks with no completed
+// Tasks are left out. Weeks are ordered most recent first and Tasks within a
+// week most recently completed first.
+func (s *Service) CompletedByWeek(ctx context.Context) ([]TaskSection, error) {
+	weekStart, err := s.weekStart(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list completed by week: %w", err)
+	}
+	tasks, err := s.store.CompletedTasks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list completed by week: %w", err)
+	}
+	location := s.now().Location()
+	byWeek := make(map[string][]Task)
+	weekStarts := make(map[string]time.Time)
+	for _, task := range tasks {
+		if task.CompletedAt == nil {
+			continue
+		}
+		local := task.CompletedAt.In(location)
+		day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
+		start := weekStartDate(day, weekStart)
+		key := start.Format(dateLayout)
+		byWeek[key] = append(byWeek[key], task)
+		weekStarts[key] = start
+	}
+	keys := make([]string, 0, len(byWeek))
+	for key := range byWeek {
+		keys = append(keys, key)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(keys)))
+	sections := make([]TaskSection, 0, len(keys))
+	for _, key := range keys {
+		start := weekStarts[key]
+		sections = append(sections, TaskSection{
+			Start: key,
+			End:   start.AddDate(0, 0, 6).Format(dateLayout),
+			Tasks: byWeek[key],
+		})
+	}
+	return sections, nil
 }
 
 // Rollover moves a Task into the next cycle of a periodic View: next Monday

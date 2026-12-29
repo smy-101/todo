@@ -44,16 +44,18 @@ type Store interface {
 	UpdateProject(ctx context.Context, project Project, op OutboxOp) error
 	DeleteProjectCascade(ctx context.Context, project Project, tasks []Task) error
 	RestoreProjectCascade(ctx context.Context, project Project, tasks []Task, cascadeDeletedAt time.Time) error
+	PurgeProject(ctx context.Context, project Project, tasks []Task, attachments []Attachment) error
 	Projects(ctx context.Context, includeArchived bool) ([]Project, error)
 	TrashProjects(ctx context.Context) ([]Project, error)
 
 	CreateGoal(ctx context.Context, goal Goal) error
 	GetGoal(ctx context.Context, id string) (Goal, error)
 	UpdateGoal(ctx context.Context, goal Goal, op OutboxOp) error
-	DeleteGoalCascade(ctx context.Context, goal Goal, logs []GoalLog) error
-	RestoreGoalCascade(ctx context.Context, goal Goal, logs []GoalLog) error
-	PurgeGoal(ctx context.Context, goal Goal, logs []GoalLog) error
+	DeleteGoalCascade(ctx context.Context, goal Goal, logs []GoalLog, projects []Project, tasks []Task) error
+	RestoreGoalCascade(ctx context.Context, goal Goal, logs []GoalLog, projects []Project, tasks []Task, cascadeDeletedAt time.Time) error
+	PurgeGoal(ctx context.Context, goal Goal, logs []GoalLog, projects []Project, tasks []Task, attachments []Attachment) error
 	Goals(ctx context.Context, includeArchived bool) ([]Goal, error)
+	TrashGoals(ctx context.Context) ([]Goal, error)
 	CreateGoalLog(ctx context.Context, log GoalLog) error
 	GetGoalLog(ctx context.Context, id string) (GoalLog, error)
 	UpdateGoalLog(ctx context.Context, log GoalLog, op OutboxOp) error
@@ -68,5 +70,6 @@ type Store interface {
 	GetAttachment(ctx context.Context, id string) (Attachment, error)
 	UpdateAttachment(ctx context.Context, attachment Attachment, op OutboxOp) error
 	TaskAttachments(ctx context.Context, taskID string, includeDeleted bool) ([]Attachment, error)
+	AttachmentNamesForTasks(ctx context.Context, taskIDs []string) (map[string][]string, error)
 	CountAttachmentsBySHA(ctx context.Context, sha256 string) (int, error)
 }

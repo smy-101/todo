@@ -108,6 +108,36 @@ func (s *Store) RestoreProjectCascade(ctx context.Context, project core.Project,
 	return tx.Commit()
 }
 
+// PurgeProject permanently deletes a Project, every Task in its tree and their
+// Attachment rows, recording each write in the outbox, in one transaction.
+func (s *Store) PurgeProject(ctx context.Context, project core.Project, tasks []core.Task, attachments []core.Attachment) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin purge project: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := purgeAttachmentsTx(ctx, tx, attachments, project.UpdatedAt); err != nil {
+		return err
+	}
+	if err := purgeTasksTx(ctx, tx, tasks, project.UpdatedAt); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM project WHERE id = ?`, project.ID)
+	if err != nil {
+		return fmt.Errorf("store: purge project: %w", err)
+	}
+	if affected, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("store: purge project rows: %w", err)
+	} else if affected == 0 {
+		return fmt.Errorf("project %s: %w", project.ID, core.ErrNotFound)
+	}
+	if err := appendOutbox(ctx, tx, "project", project.ID, core.OpPurge, project, project.UpdatedAt); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Projects returns non-deleted Projects, optionally including archived
 // ones, oldest first.
 func (s *Store) Projects(ctx context.Context, includeArchived bool) ([]core.Project, error) {
