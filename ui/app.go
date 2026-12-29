@@ -20,6 +20,7 @@ type Service interface {
 	ThisWeek(ctx context.Context) ([]core.TaskSection, error)
 	ThisMonth(ctx context.Context) ([]core.TaskSection, error)
 	Anytime(ctx context.Context) ([]core.Task, error)
+	WeeklyReview(ctx context.Context) (core.WeeklyReview, error)
 	TodayDate() string
 	TaskOverdue(task core.Task) bool
 	TaskPlannedOverdue(task core.Task) bool
@@ -32,6 +33,7 @@ type Service interface {
 	RescheduleOverdueToToday(ctx context.Context) ([]core.Task, error)
 	Rollover(ctx context.Context, id string, period core.RolloverPeriod) (core.Task, error)
 	RolloverOverdue(ctx context.Context, period core.RolloverPeriod) ([]core.Task, error)
+	RolloverAllOverdue(ctx context.Context) ([]core.Task, error)
 	Settings(ctx context.Context) (core.Settings, error)
 	SetWeekStart(ctx context.Context, weekStart core.WeekStart) (core.Settings, error)
 	PreviewQuickCapture(text string) core.QuickCapturePreview
@@ -80,6 +82,7 @@ const (
 	viewMonth     = "month"
 	viewAnytime   = "anytime"
 	viewCompleted = "completed"
+	viewReview    = "review"
 )
 
 var viewKeys = [...]mui.Key{
@@ -137,6 +140,7 @@ type App struct {
 
 	tasks            *mui.Signal[[]core.Task]
 	sections         *mui.Signal[[]core.TaskSection]
+	review           *mui.Signal[core.WeeklyReview]
 	projects         *mui.Signal[[]core.Project]
 	selected         *mui.Signal[string]
 	showCompleted    *mui.Signal[bool]
@@ -249,6 +253,7 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 		attachmentNoticeMsg:   mui.NewSignal(""),
 		tasks:                 mui.NewSignalFunc(tasks, tasksEqual),
 		sections:              mui.NewSignalFunc[[]core.TaskSection](nil, sectionsEqual),
+		review:                mui.NewSignalFunc(core.WeeklyReview{}, weeklyReviewEqual),
 		projects:              mui.NewSignalFunc(projects, projectsEqual),
 		goals:                 mui.NewSignalFunc(goals, goalsEqual),
 		archivedGoals:         mui.NewSignalFunc(archivedGoals, goalsEqual),
@@ -342,7 +347,7 @@ func (a *App) installShortcuts() {
 
 func (a *App) selectView(id string) {
 	switch id {
-	case viewInbox, viewToday, viewWeek, viewMonth, viewAnytime:
+	case viewInbox, viewToday, viewWeek, viewMonth, viewAnytime, viewReview:
 	default:
 		return
 	}
@@ -360,6 +365,7 @@ func (a *App) sidebarPane() {
 			mui.SidebarItem(viewWeek, nil, "本周")
 			mui.SidebarItem(viewMonth, nil, "本月")
 			mui.SidebarItem(viewAnytime, nil, "随时")
+			mui.SidebarItem(viewReview, nil, "周回顾")
 			mui.SidebarItem(viewCompleted, nil, "已完成").Disabled(true)
 		})
 		mui.SidebarSectionWith("目标", nil, mui.SidebarSectionOptions{
@@ -386,6 +392,9 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 			})
 			mui.Show(func() bool {
 				view := a.view.Get()
+				if view == viewReview {
+					return a.reviewHasOverdue()
+				}
 				return (view == viewWeek || view == viewMonth) && a.hasOverdue()
 			}, func() {
 				mui.Button(func() string { return a.rolloverAllLabel() }).OnClick(a.rolloverOverdue)
@@ -415,53 +424,57 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 				return "显示详情"
 			}).OnClick(func() { a.detailsOpen.Set(!a.detailsOpen.Peek()) })
 		})
-		goalIDs := mui.NewMemoFunc(func() []string {
-			if id, ok := goalIDFromView(a.view.Get()); ok {
-				return []string{id}
-			}
-			return nil
-		}, slices.Equal)
-		mui.For(goalIDs, func(id string) string { return id }, a.goalDetail)
-		list := mui.List(rows, func(item taskRowItem) string { return item.key() }, a.taskRow).
-			Select(a.selected).
-			RowLabel(func(item taskRowItem) string {
-				if item.Header != "" {
-					return item.Header
+		mui.Show(func() bool { return a.view.Get() == viewReview }, func() {
+			a.reviewPane()
+		}, func() {
+			goalIDs := mui.NewMemoFunc(func() []string {
+				if id, ok := goalIDFromView(a.view.Get()); ok {
+					return []string{id}
 				}
-				return item.Task.Title
-			}).
-			RowStyle(rowStyle).
-			Header(func(item taskRowItem) bool { return item.Header != "" }).
-			OnActivate(func(item taskRowItem) {
-				if item.Header == "" {
-					a.list.EditChosen()
+				return nil
+			}, slices.Equal)
+			mui.For(goalIDs, func(id string) string { return id }, a.goalDetail)
+			list := mui.List(rows, func(item taskRowItem) string { return item.key() }, a.taskRow).
+				Select(a.selected).
+				RowLabel(func(item taskRowItem) string {
+					if item.Header != "" {
+						return item.Header
+					}
+					return item.Task.Title
+				}).
+				RowStyle(rowStyle).
+				Header(func(item taskRowItem) bool { return item.Header != "" }).
+				OnActivate(func(item taskRowItem) {
+					if item.Header == "" {
+						a.list.EditChosen()
+					}
+				}).
+				Reorder(a.reorderRows).
+				Label("任务列表").
+				Style(listStyle)
+			list.Children(func() {
+				mui.Text(func() string { return a.emptyListText() }).Style(emptyStyle)
+			})
+			// Enter creates a new row even while the list has focus; OnActivate is
+			// left to the double-click that edits the title in place.
+			list.OnKey(func(ev mui.KeyEvent) bool {
+				if ev.Key == mui.KeyEnter && ev.Mods == 0 {
+					a.startCreating()
+					return true
 				}
-			}).
-			Reorder(a.reorderRows).
-			Label("任务列表").
-			Style(listStyle)
-		list.Children(func() {
-			mui.Text(func() string { return a.emptyListText() }).Style(emptyStyle)
-		})
-		// Enter creates a new row even while the list has focus; OnActivate is
-		// left to the double-click that edits the title in place.
-		list.OnKey(func(ev mui.KeyEvent) bool {
-			if ev.Key == mui.KeyEnter && ev.Mods == 0 {
-				a.startCreating()
-				return true
-			}
-			return false
-		})
-		a.list = list
-		mui.Show(a.creating, func() {
-			mui.Row().Style(draftRowStyle).Children(func() {
-				mui.TextInput(a.draft).
-					Placeholder("新任务标题").
-					OnSubmit(a.commitDraft).
-					OnFocusLeave(a.commitDraft).
-					Label("新任务标题").
-					AutoFocus().
-					Style(s.Grow(1))
+				return false
+			})
+			a.list = list
+			mui.Show(a.creating, func() {
+				mui.Row().Style(draftRowStyle).Children(func() {
+					mui.TextInput(a.draft).
+						Placeholder("新任务标题").
+						OnSubmit(a.commitDraft).
+						OnFocusLeave(a.commitDraft).
+						Label("新任务标题").
+						AutoFocus().
+						Style(s.Grow(1))
+				})
 			})
 		})
 	})
@@ -677,6 +690,10 @@ func (a *App) Reload() {
 }
 
 func (a *App) loadView(id string) {
+	if id == viewReview {
+		a.loadWeeklyReview()
+		return
+	}
 	tasks, sections, err := a.viewTasks(id)
 	if err != nil {
 		log.Printf("ui: reload view %q: %v", id, err)
@@ -745,6 +762,8 @@ func (a *App) viewHeading() string {
 		return "本月"
 	case viewAnytime:
 		return "随时"
+	case viewReview:
+		return "周回顾"
 	}
 	if projectID, ok := projectIDFromView(view); ok {
 		for _, project := range a.projects.Get() {

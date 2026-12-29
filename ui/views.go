@@ -150,7 +150,16 @@ func (a *App) rolloverTask(id string) {
 }
 
 func (a *App) rolloverOverdue() {
-	if _, err := a.svc.RolloverOverdue(context.Background(), a.rolloverPeriod()); err != nil {
+	ctx := context.Background()
+	if a.view.Peek() == viewReview {
+		if _, err := a.svc.RolloverAllOverdue(ctx); err != nil {
+			log.Printf("ui: rollover all overdue tasks: %v", err)
+			return
+		}
+		a.reload()
+		return
+	}
+	if _, err := a.svc.RolloverOverdue(ctx, a.rolloverPeriod()); err != nil {
 		log.Printf("ui: rollover overdue tasks: %v", err)
 		return
 	}

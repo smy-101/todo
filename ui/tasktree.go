@@ -63,6 +63,9 @@ type taskDrag struct {
 
 func (a *App) visibleRows() []taskRowItem {
 	view := a.view.Get()
+	if view == viewReview {
+		return nil
+	}
 	if view == viewWeek || view == viewMonth {
 		return a.sectionRows(view, a.sections.Get())
 	}
