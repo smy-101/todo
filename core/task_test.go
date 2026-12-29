@@ -1,0 +1,334 @@
+package core_test
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"todo/core"
+)
+
+func TestCreateTaskAppearsInInbox(t *testing.T) {
+	f := newFixture(t)
+
+	got, err := f.svc.CreateTask(t.Context(), core.NewTask{Title: "买牛奶", Notes: "全脂两盒"})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	if !isUUID(got.ID) {
+		t.Errorf("task id %q is not a UUID", got.ID)
+	}
+	if got.Title != "买牛奶" {
+		t.Errorf("title = %q, want 买牛奶", got.Title)
+	}
+	if got.Notes != "全脂两盒" {
+		t.Errorf("notes = %q, want 全脂两盒", got.Notes)
+	}
+	if !got.CreatedAt.Equal(f.now) {
+		t.Errorf("created_at = %v, want %v", got.CreatedAt, f.now)
+	}
+	if !got.UpdatedAt.Equal(f.now) {
+		t.Errorf("updated_at = %v, want %v", got.UpdatedAt, f.now)
+	}
+	if got.UpdatedByDeviceID != f.store.DeviceID() {
+		t.Errorf("updated_by_device_id = %q, want %q", got.UpdatedByDeviceID, f.store.DeviceID())
+	}
+	if got.CompletedAt != nil {
+		t.Errorf("completed_at = %v, want nil", got.CompletedAt)
+	}
+	if got.DeletedAt != nil {
+		t.Errorf("deleted_at = %v, want nil", got.DeletedAt)
+	}
+
+	inbox, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	if len(inbox) != 1 {
+		t.Fatalf("inbox has %d tasks, want 1", len(inbox))
+	}
+	if inbox[0].ID != got.ID {
+		t.Errorf("inbox task id = %q, want %q", inbox[0].ID, got.ID)
+	}
+	if inbox[0].Title != "买牛奶" {
+		t.Errorf("inbox title = %q, want 买牛奶", inbox[0].Title)
+	}
+	if inbox[0].Notes != "全脂两盒" {
+		t.Errorf("inbox notes = %q, want 全脂两盒", inbox[0].Notes)
+	}
+}
+
+func TestInboxKeepsCreationOrder(t *testing.T) {
+	f := newFixture(t)
+	first := f.createTask("第一")
+	second := f.createTask("第二")
+	third := f.createTask("第三")
+
+	inbox, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	want := []string{first.ID, second.ID, third.ID}
+	if got := taskIDs(inbox); !slices.Equal(got, want) {
+		t.Errorf("inbox order = %v, want %v", got, want)
+	}
+}
+
+func TestEditTaskTitleAndNotes(t *testing.T) {
+	f := newFixture(t)
+	created, err := f.svc.CreateTask(t.Context(), core.NewTask{Title: "旧标题", Notes: "原始备注"})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	f.advance(2 * time.Hour)
+	newTitle := "新标题"
+	afterTitle, err := f.svc.UpdateTask(t.Context(), created.ID, core.TaskPatch{Title: &newTitle})
+	if err != nil {
+		t.Fatalf("update title: %v", err)
+	}
+	if afterTitle.Title != "新标题" {
+		t.Errorf("title = %q, want 新标题", afterTitle.Title)
+	}
+	if afterTitle.Notes != "原始备注" {
+		t.Errorf("notes after title-only patch = %q, want 原始备注", afterTitle.Notes)
+	}
+	if !afterTitle.CreatedAt.Equal(created.CreatedAt) {
+		t.Errorf("created_at changed to %v, want %v", afterTitle.CreatedAt, created.CreatedAt)
+	}
+	if !afterTitle.UpdatedAt.Equal(f.now) {
+		t.Errorf("updated_at = %v, want %v", afterTitle.UpdatedAt, f.now)
+	}
+	if afterTitle.UpdatedByDeviceID != f.store.DeviceID() {
+		t.Errorf("updated_by_device_id = %q, want %q", afterTitle.UpdatedByDeviceID, f.store.DeviceID())
+	}
+
+	f.advance(3 * time.Hour)
+	newNotes := "第一行\n第二行"
+	if _, err := f.svc.UpdateTask(t.Context(), created.ID, core.TaskPatch{Notes: &newNotes}); err != nil {
+		t.Fatalf("update notes: %v", err)
+	}
+
+	inbox, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	if len(inbox) != 1 {
+		t.Fatalf("inbox has %d tasks, want 1", len(inbox))
+	}
+	if inbox[0].Title != "新标题" {
+		t.Errorf("inbox title = %q, want 新标题", inbox[0].Title)
+	}
+	if inbox[0].Notes != newNotes {
+		t.Errorf("inbox notes = %q, want %q", inbox[0].Notes, newNotes)
+	}
+	if !inbox[0].UpdatedAt.Equal(f.now) {
+		t.Errorf("inbox updated_at = %v, want %v", inbox[0].UpdatedAt, f.now)
+	}
+}
+
+func TestCompleteTaskMovesFromInboxToCompleted(t *testing.T) {
+	f := newFixture(t)
+	created := f.createTask("写周报")
+	f.advance(time.Hour)
+
+	completed, err := f.svc.CompleteTask(t.Context(), created.ID)
+	if err != nil {
+		t.Fatalf("complete task: %v", err)
+	}
+	if completed.CompletedAt == nil || !completed.CompletedAt.Equal(f.now) {
+		t.Errorf("completed_at = %v, want %v", completed.CompletedAt, f.now)
+	}
+	if !completed.UpdatedAt.Equal(f.now) {
+		t.Errorf("updated_at = %v, want %v", completed.UpdatedAt, f.now)
+	}
+	if completed.UpdatedByDeviceID != f.store.DeviceID() {
+		t.Errorf("updated_by_device_id = %q, want %q", completed.UpdatedByDeviceID, f.store.DeviceID())
+	}
+
+	inbox, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	if len(inbox) != 0 {
+		t.Errorf("inbox has %d tasks after completing, want 0", len(inbox))
+	}
+
+	done, err := f.svc.Completed(t.Context())
+	if err != nil {
+		t.Fatalf("completed: %v", err)
+	}
+	if len(done) != 1 {
+		t.Fatalf("completed has %d tasks, want 1", len(done))
+	}
+	if done[0].ID != created.ID {
+		t.Errorf("completed task id = %q, want %q", done[0].ID, created.ID)
+	}
+	if done[0].CompletedAt == nil || !done[0].CompletedAt.Equal(f.now) {
+		t.Errorf("completed task completed_at = %v, want %v", done[0].CompletedAt, f.now)
+	}
+}
+
+func TestDeleteTaskMovesToTrash(t *testing.T) {
+	f := newFixture(t)
+	incomplete := f.createTask("未完成的任务")
+	done := f.createTask("已完成的任务")
+	if _, err := f.svc.CompleteTask(t.Context(), done.ID); err != nil {
+		t.Fatalf("complete task: %v", err)
+	}
+	f.advance(time.Hour)
+
+	deleted, err := f.svc.DeleteTask(t.Context(), incomplete.ID)
+	if err != nil {
+		t.Fatalf("delete task: %v", err)
+	}
+	if !deleted.Deleted {
+		t.Error("deleted flag = false, want true")
+	}
+	if deleted.DeletedAt == nil || !deleted.DeletedAt.Equal(f.now) {
+		t.Errorf("deleted_at = %v, want %v", deleted.DeletedAt, f.now)
+	}
+	if !deleted.UpdatedAt.Equal(f.now) {
+		t.Errorf("updated_at = %v, want %v", deleted.UpdatedAt, f.now)
+	}
+	if deleted.UpdatedByDeviceID != f.store.DeviceID() {
+		t.Errorf("updated_by_device_id = %q, want %q", deleted.UpdatedByDeviceID, f.store.DeviceID())
+	}
+	if _, err := f.svc.DeleteTask(t.Context(), done.ID); err != nil {
+		t.Fatalf("delete completed task: %v", err)
+	}
+
+	inbox, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	if len(inbox) != 0 {
+		t.Errorf("inbox has %d tasks, want 0", len(inbox))
+	}
+	doneView, err := f.svc.Completed(t.Context())
+	if err != nil {
+		t.Fatalf("completed: %v", err)
+	}
+	if len(doneView) != 0 {
+		t.Errorf("completed has %d tasks, want 0", len(doneView))
+	}
+	trash, err := f.svc.Trash(t.Context())
+	if err != nil {
+		t.Fatalf("trash: %v", err)
+	}
+	wantIDs := []string{incomplete.ID, done.ID}
+	slices.Sort(wantIDs)
+	if got := sortedTaskIDs(trash); !slices.Equal(got, wantIDs) {
+		t.Errorf("trash ids = %v, want %v", got, wantIDs)
+	}
+	for _, task := range trash {
+		if task.DeletedAt == nil || !task.DeletedAt.Equal(f.now) {
+			t.Errorf("trash task %q deleted_at = %v, want %v", task.Title, task.DeletedAt, f.now)
+		}
+	}
+}
+
+func TestRestoreTaskReturnsToOriginalView(t *testing.T) {
+	f := newFixture(t)
+	inboxTask := f.createTask("收件箱任务")
+	doneTask := f.createTask("已完成任务")
+	if _, err := f.svc.CompleteTask(t.Context(), doneTask.ID); err != nil {
+		t.Fatalf("complete task: %v", err)
+	}
+	if _, err := f.svc.DeleteTask(t.Context(), inboxTask.ID); err != nil {
+		t.Fatalf("delete inbox task: %v", err)
+	}
+	if _, err := f.svc.DeleteTask(t.Context(), doneTask.ID); err != nil {
+		t.Fatalf("delete completed task: %v", err)
+	}
+	f.advance(time.Hour)
+
+	restored, err := f.svc.RestoreTask(t.Context(), inboxTask.ID)
+	if err != nil {
+		t.Fatalf("restore inbox task: %v", err)
+	}
+	if restored.Deleted {
+		t.Error("restored task still marked deleted")
+	}
+	if restored.DeletedAt != nil {
+		t.Errorf("restored deleted_at = %v, want nil", restored.DeletedAt)
+	}
+	if !restored.UpdatedAt.Equal(f.now) {
+		t.Errorf("restored updated_at = %v, want %v", restored.UpdatedAt, f.now)
+	}
+	if _, err := f.svc.RestoreTask(t.Context(), doneTask.ID); err != nil {
+		t.Fatalf("restore completed task: %v", err)
+	}
+
+	inbox, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	if got, want := taskIDs(inbox), []string{inboxTask.ID}; !slices.Equal(got, want) {
+		t.Errorf("inbox ids = %v, want %v", got, want)
+	}
+	done, err := f.svc.Completed(t.Context())
+	if err != nil {
+		t.Fatalf("completed: %v", err)
+	}
+	if got, want := taskIDs(done), []string{doneTask.ID}; !slices.Equal(got, want) {
+		t.Errorf("completed ids = %v, want %v", got, want)
+	}
+	trash, err := f.svc.Trash(t.Context())
+	if err != nil {
+		t.Fatalf("trash: %v", err)
+	}
+	if len(trash) != 0 {
+		t.Errorf("trash has %d tasks after restore, want 0", len(trash))
+	}
+}
+
+func TestPurgeTaskRefusedUntilThirtyDaysInTrash(t *testing.T) {
+	f := newFixture(t)
+	task := f.createTask("旧任务")
+	if _, err := f.svc.DeleteTask(t.Context(), task.ID); err != nil {
+		t.Fatalf("delete task: %v", err)
+	}
+
+	f.advance(30*24*time.Hour - time.Second)
+	if err := f.svc.PurgeTask(t.Context(), task.ID); !errors.Is(err, core.ErrPurgeTooEarly) {
+		t.Fatalf("purge one second early: err = %v, want ErrPurgeTooEarly", err)
+	}
+	trash, err := f.svc.Trash(t.Context())
+	if err != nil {
+		t.Fatalf("trash: %v", err)
+	}
+	if len(trash) != 1 {
+		t.Errorf("trash has %d tasks after refused purge, want 1", len(trash))
+	}
+
+	f.advance(time.Second)
+	if err := f.svc.PurgeTask(t.Context(), task.ID); err != nil {
+		t.Fatalf("purge at 30 days: %v", err)
+	}
+	trash, err = f.svc.Trash(t.Context())
+	if err != nil {
+		t.Fatalf("trash: %v", err)
+	}
+	if len(trash) != 0 {
+		t.Errorf("trash has %d tasks after purge, want 0", len(trash))
+	}
+}
+
+func TestPurgeTaskRefusesTaskNotInTrash(t *testing.T) {
+	f := newFixture(t)
+	task := f.createTask("在箱任务")
+
+	if err := f.svc.PurgeTask(t.Context(), task.ID); !errors.Is(err, core.ErrNotInTrash) {
+		t.Fatalf("purge live task: err = %v, want ErrNotInTrash", err)
+	}
+	inbox, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	if len(inbox) != 1 {
+		t.Errorf("inbox has %d tasks after refused purge, want 1", len(inbox))
+	}
+}

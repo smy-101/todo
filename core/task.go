@@ -1,0 +1,191 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"todo/internal/uuid"
+)
+
+// Task is a single actionable item. A Task without a parent and without a
+// Planned Date is uncategorised and shows up in Inbox.
+type Task struct {
+	ID                string
+	Title             string
+	Notes             string
+	ParentType        string
+	ParentID          string
+	PlannedDate       string
+	Deadline          string
+	SortOrder         int
+	CompletedAt       *time.Time
+	RolloverCount     int
+	RepeatRule        string
+	SeriesID          string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	UpdatedByDeviceID string
+	Deleted           bool
+	DeletedAt         *time.Time
+}
+
+// NewTask is the input for creating a Task.
+type NewTask struct {
+	Title string
+	Notes string
+}
+
+// TaskPatch describes the fields of a Task to change. Nil fields stay as they
+// are.
+type TaskPatch struct {
+	Title *string
+	Notes *string
+}
+
+// CreateTask creates an uncategorised, dateless Task in the Inbox.
+func (s *Service) CreateTask(ctx context.Context, in NewTask) (Task, error) {
+	sortOrder, err := s.store.NextTaskSortOrder(ctx, "", "")
+	if err != nil {
+		return Task{}, err
+	}
+	now := s.nowUTC()
+	task := Task{
+		ID:                uuid.New(),
+		Title:             in.Title,
+		Notes:             in.Notes,
+		SortOrder:         sortOrder,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+		UpdatedByDeviceID: s.deviceID,
+	}
+	if err := s.store.CreateTask(ctx, task); err != nil {
+		return Task{}, fmt.Errorf("core: create task: %w", err)
+	}
+	return task, nil
+}
+
+// UpdateTask edits an existing Task's title and/or notes.
+func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch) (Task, error) {
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: update task: %w", err)
+	}
+	if patch.Title != nil {
+		task.Title = *patch.Title
+	}
+	if patch.Notes != nil {
+		task.Notes = *patch.Notes
+	}
+	now := s.nowUTC()
+	task.UpdatedAt = now
+	task.UpdatedByDeviceID = s.deviceID
+	if err := s.store.UpdateTask(ctx, task, OpUpdate); err != nil {
+		return Task{}, fmt.Errorf("core: update task: %w", err)
+	}
+	return task, nil
+}
+
+// CompleteTask marks a Task as completed.
+func (s *Service) CompleteTask(ctx context.Context, id string) (Task, error) {
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: complete task: %w", err)
+	}
+	now := s.nowUTC()
+	task.CompletedAt = &now
+	task.UpdatedAt = now
+	task.UpdatedByDeviceID = s.deviceID
+	if err := s.store.UpdateTask(ctx, task, OpComplete); err != nil {
+		return Task{}, fmt.Errorf("core: complete task: %w", err)
+	}
+	return task, nil
+}
+
+// Completed lists completed Tasks, most recently completed first.
+func (s *Service) Completed(ctx context.Context) ([]Task, error) {
+	tasks, err := s.store.CompletedTasks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list completed: %w", err)
+	}
+	return tasks, nil
+}
+
+// DeleteTask soft-deletes a Task, moving it to the Trash.
+func (s *Service) DeleteTask(ctx context.Context, id string) (Task, error) {
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: delete task: %w", err)
+	}
+	now := s.nowUTC()
+	task.Deleted = true
+	task.DeletedAt = &now
+	task.UpdatedAt = now
+	task.UpdatedByDeviceID = s.deviceID
+	if err := s.store.UpdateTask(ctx, task, OpDelete); err != nil {
+		return Task{}, fmt.Errorf("core: delete task: %w", err)
+	}
+	return task, nil
+}
+
+// RestoreTask restores a soft-deleted Task out of the Trash, back to wherever
+// it was before deletion (Inbox, Completed, a parent, ...).
+func (s *Service) RestoreTask(ctx context.Context, id string) (Task, error) {
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: restore task: %w", err)
+	}
+	now := s.nowUTC()
+	task.Deleted = false
+	task.DeletedAt = nil
+	task.UpdatedAt = now
+	task.UpdatedByDeviceID = s.deviceID
+	if err := s.store.UpdateTask(ctx, task, OpRestore); err != nil {
+		return Task{}, fmt.Errorf("core: restore task: %w", err)
+	}
+	return task, nil
+}
+
+// trashRetention is how long an entity must stay in the Trash before it may
+// be permanently deleted.
+const trashRetention = 30 * 24 * time.Hour
+
+// PurgeTask permanently deletes a Task from the Trash. It is refused until
+// the Task has spent at least 30 days in the Trash.
+func (s *Service) PurgeTask(ctx context.Context, id string) error {
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return fmt.Errorf("core: purge task: %w", err)
+	}
+	if !task.Deleted || task.DeletedAt == nil {
+		return fmt.Errorf("core: purge task %s: %w", id, ErrNotInTrash)
+	}
+	now := s.nowUTC()
+	if now.Before(task.DeletedAt.Add(trashRetention)) {
+		return fmt.Errorf("core: purge task %s: %w", id, ErrPurgeTooEarly)
+	}
+	task.UpdatedAt = now
+	task.UpdatedByDeviceID = s.deviceID
+	if err := s.store.PurgeTask(ctx, task); err != nil {
+		return fmt.Errorf("core: purge task: %w", err)
+	}
+	return nil
+}
+
+// Trash lists soft-deleted Tasks, most recently deleted first.
+func (s *Service) Trash(ctx context.Context) ([]Task, error) {
+	tasks, err := s.store.TrashTasks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list trash: %w", err)
+	}
+	return tasks, nil
+}
+
+// Inbox lists uncategorised, unfinished Tasks in Order.
+func (s *Service) Inbox(ctx context.Context) ([]Task, error) {
+	tasks, err := s.store.InboxTasks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list inbox: %w", err)
+	}
+	return tasks, nil
+}
