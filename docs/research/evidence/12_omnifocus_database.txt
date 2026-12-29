@@ -1,0 +1,934 @@
+Managing Your Database - OmniFocus 4 Reference Manual
+
+Products
+
+OmniFocus
+OmniGraffle
+OmniOutliner
+OmniPlan
+Omni Labs
+Downloads
+
+Company
+
+Blog
+The Omni Show
+Newsletter
+Your Privacy
+About Us
+Mission
+Merch
+
+Help
+
+Support
+Stenciltown
+Videos
+Inside OmniGraffle
+
+Sign In
+
+Store
+
+Support Page
+
+OmniFocus 4 Reference Manual
+
+Contents
+Welcome to OmniFocus
+
+A Message From Ken
+Next Steps
+OmniFocus vs. OmniFocus Pro
+New in OmniFocus 4
+Updated in OmniFocus 4
+Getting Started
+
+A Trusted System
+Capturing Ideas
+Organizing Your Thoughts
+Before You Go
+Perspectives
+
+Standard Perspectives
+Navigation
+View Options
+Sidebar
+Inbox
+Projects
+Tags
+Forecast
+Flagged
+Nearby
+Review
+Completed
+Changed
+Custom Perspectives
+
+Creating Custom Perspectives
+General
+Contents
+Structure
+Layout
+Upgrading
+The Outline
+
+Perspective Header
+Outline Rows
+Row Layout
+Organizing the Outline
+Containers, Properties, and Inheritance
+Outline Select Mode
+The Toolbar
+
+Mac Toolbar
+iPhone Toolbar
+iPad Toolbar
+Apple Vision Pro Toolbar
+Web Toolbar
+Notice Bars
+Toolbar Reference
+The Inspector
+
+Inspector Toolbars
+Properties
+All Items
+Dates and Times
+Actions, Action Groups, and Projects
+Tags and Tag Groups
+Capture Methods
+
+Quick Entry and Smart Add
+Share to OmniFocus
+Clippings on Mac
+Mail Drop
+Plain Text
+OmniOutliner
+OmniFocus for the Web
+Connecting OmniFocus
+
+iCloud Drive
+Other Cloud Services
+Connected Folders
+Plug-Ins
+Commands and Shortcuts
+
+Keyboard Shortcuts
+Menu Bar on Mac
+Menu Bar on iPad
+Shortcut Menus
+Menus Reference
+Commands Reference
+Settings
+
+Syncing Settings Between Devices
+Categories of Settings
+Mac Settings
+iPhone, iPad, Apple Vision Pro Settings
+Apple Watch Settings
+Web Settings
+Settings Reference
+Integration and Automation
+
+Apple Intelligence
+Action Button
+Control Center
+Lock Screen
+Shortcuts
+Siri
+Spotlight
+StandBy
+System Focus
+Widgets
+Omni Automation
+Managing Your Database
+
+Setting up OmniFocus 4
+Upgrading to OmniFocus 4
+How OmniFocus Syncs
+Syncing OmniFocus
+Archiving in OmniFocus
+Backups of OmniFocus Data
+Migrating Your Database
+Exporting from OmniFocus
+OmniFocus for the Web
+
+Web Features
+Accessing OmniFocus for the Web
+Changes and Release Notes
+Web Shortcuts
+Support and Troubleshooting
+
+Release Notes
+Online Support
+Community Support
+Email Support
+Phone Support
+Troubleshooting
+Glossary
+
+Printable (Single Page)
+
+## Managing Your Database
+
+All of your OmniFocus data is stored in a collection of files on each device,
+which OmniFocus uses to build a database of all your actions, projects, tags, and goals.
+
+This chapter discusses ways that you can work with that data,
+whether upgrading, syncing, archiving, exporting, or backing up.
+
+The collection of files on your system (technically, a folder of files that looks like a single file) is named OmniFocus.ofocus.
+
+On Mac, you can see the data file by using the Show “OmniFocus.ofocus” in Finder command.
+
+On iPhone, iPad, or Apple Vision Pro, you can see the data file by using
+Files.app, and navigating to On My Device > OmniFocus >
+OmniFocus.ofocus (though the name will likely display without the
+.ofocus portion).
+It is possible to have multiple versions of OmniFocus
+installed and syncing on the same device.
+To make it easier to tell OmniFocus folders apart,
+the OmniFocus 4 folder will also contain a file with the title
+OmniFocus 4 Documents.
+
+## Setting up OmniFocus 4
+
+When you first launch OmniFocus,
+you will be prompted to configure syncing.
+Syncing allows you to access your OmniFocus data on all of your Apple devices,
+while providing an additional layer of backup for your data.
+If you sync using an Omni Account,
+that also turns on several of the advanced features of the app,
+such as Mail Drop.
+
+If you are planning to sync,
+we recommend configuring sync when you first launch OmniFocus,
+to ensure as smooth a process as possible.
+If you choose to set up sync later,
+most of the options you see during first launch
+are available in Sync Settings.
+
+Please read How OmniFocus Syncs to learn more.
+
+## Upgrading to OmniFocus 4
+
+The initial release of OmniFocus 4
+does not contain any changes to the OmniFocus database format,
+and is fully sync compatible with the latest releases of OmniFocus 3.
+
+OmniFocus 4.7 and later offer the opportunity to
+migrate your database
+to an updated format.
+
+## Upgrading with a Synced Database
+
+If you are currently syncing a recent version of OmniFocus 3,
+upgrading to OmniFocus 4 is easy:
+
+Launch OmniFocus 4 on your Mac, iPhone, iPad, or Apple Watch.
+If this is the first time you have launched OmniFocus 4,
+complete the setup.
+
+When you reach the Sync Setup screen,
+sign into the same sync account you use for OmniFocus 3,
+whether that is an
+Omni Account or an
+Advanced (WebDAV)
+server account.
+
+You will be prompted to Add tutorial project.
+This project helps get you quickly acquainted with OmniFocus 4…
+so you can enjoy the new and
+updated features!
+
+If you are using a Mac,
+and have an existing
+Archive, please read
+Importing an Archive.
+
+Syncing with OmniFocus 2,
+or an earlier version of OmniFocus 3,
+will also allow you to upgrade to OmniFocus 4.
+Upgrading may require
+Migrating Your Database;
+you will be prompted,
+if that is necessary.
+
+## Upgrading with a Local Database
+
+If you are not syncing,
+OmniFocus 4 can import your local database
+from an earlier version of OmniFocus,
+that was used on the same device.
+Importing creates a new copy of your existing OmniFocus database,
+leaving the older version unchanged.
+
+Import of local databases is only available
+while you are setting up OmniFocus.
+If you have already set up OmniFocus,
+you can start again by using
+Reset Database and Settings… on Mac,
+or Reset Database on iPhone or iPad.
+
+Launch OmniFocus 4 on your Mac, iPhone, or iPad,
+and click or tap through the Welcome and Licensing screens.
+
+When you reach the Sync Setup screen,
+click or tap Skip.
+
+On Mac,
+OmniFocus will check
+to see if there is an earlier OmniFocus database on your device.
+
+On iPhone or iPad,
+you will need to navigate to find the earlier database;
+please read the directions on the device.
+
+If an earlier OmniFocus database is located,
+OmniFocus 4 will offer to either
+Import previous data or
+Create a new database.
+
+Once the database has been imported or created,
+you will be prompted to Add tutorial project.
+This project helps get you quickly acquainted with OmniFocus 4…
+so you can enjoy the new and
+updated features!
+
+If you are using a Mac,
+and have an existing
+Archive, please read
+Importing an Archive.
+
+This option is not available on Apple Vision Pro,
+as OmniFocus 4 is the first version that supports visionOS.
+
+## Manually Upgrading (Mac)
+
+If the automatic import of an earlier database,
+as discussed in
+Upgrading with a Local Database
+doesn’t work,
+you can use these steps to manually upgrade
+from OmniFocus 3 to OmniFocus 4.
+These steps may also be useful
+if you are migrating between devices
+while upgrading.
+
+Using these steps requires
+exporting your existing OmniFocus data from OmniFocus 3,
+adding it to OmniFocus 4,
+and then importing any existing Archive file.
+This will allow you to use OmniFocus 4,
+while leaving OmniFocus 3 unchanged.
+
+Launch OmniFocus 3 on your Mac.
+
+Select Export… from the File menu, choose a location that is easy to find (such as the Desktop), select the file format option for Backup Document (OmniFocus), then click Save. This will save an OmniFocus.ofocus-backup file in your chosen location.
+
+Quit OmniFocus 3, so you’re working with a single version of the app.
+
+Launch OmniFocus 4 on your Mac. If this is the first time you have launched OmniFocus 4, complete the setup.
+
+When you reach the Sync Setup screen, tap Skip, and confirm that you would like to continue without syncing.
+
+You will be prompted to Add tutorial project; choose either option (as this data will be replaced), and then tap Launch OmniFocus. You should be viewing a new data file in OmniFocus 4.
+
+Drag the OmniFocus.ofocus-backup file on top of the OmniFocus 4 app icon in the Dock or Applications folder, click on Revert to This Backup that will present in a bar at the top of the window, and then confirm that you’d like to revert to the backup.
+
+Your OmniFocus 3 data should now be in OmniFocus 4, and you can close the OmniFocus Backup document.
+
+The first time you use Archive Old Items… or Open Archive… in OmniFocus 4, it will offer to import a copy of your existing archive from OmniFocus 3 (or OmniFocus 2). Please read the Archiving in OmniFocus section, with special attention to Importing an Archive.
+
+If you need help upgrading,
+please Email Support.
+
+## Manually Upgrading (iPhone, iPad)
+
+If the automatic import of an earlier database,
+as discussed in
+Upgrading with a Local Database
+doesn’t work,
+you can use these steps to manually upgrade
+from OmniFocus 3 to OmniFocus 4.
+These steps may also be useful
+if you are migrating between devices
+while upgrading.
+
+Using these steps requires
+copying your existing OmniFocus data.
+This will allow you to use OmniFocus 4,
+while leaving OmniFocus 3 unchanged.
+
+Install and launch OmniFocus 4.
+
+Complete the setup for OmniFocus 4.
+
+When you reach the Sync Setup screen, tap Skip, and confirm that you would like to continue without syncing.
+
+You will be prompted to Add tutorial project; choose either option (as this data will be replaced), and then tap Launch OmniFocus. You should be viewing a new data file in OmniFocus 4.
+
+Force quit OmniFocus 4 (See Quit and reopen an app on iPhone or Quit and reopen an app on iPad).
+
+We’re now going to find your current OmniFocus 3 data. Let’s start by opening Files.app.
+
+Navigate to On My iPhone/iPad > OmniFocus. Note that there should be two OmniFocus folders: one will contain your OmniFocus 3 data, and one will contain your OmniFocus 4 data. You are looking for the folder that contains the OmniFocus 3 Documents file.
+
+There should also be an OmniFocus.ofocus file in this folder (which may display as OmniFocus, depending on your View Options in Files.app). Press and hold on OmniFocus.ofocus, and select Copy.
+
+Navigate to the other OmniFocus. This one should contain a OmniFocus 4 Documents file.
+
+Press and hold below the file list, and select Paste. Your iPhone or iPad will prompt you to Replace or Keep Both; select Replace.
+
+Launch OmniFocus 4, and your OmniFocus 3 data should be ready to go!
+
+If you need help upgrading,
+please Email Support.
+
+## How OmniFocus Syncs
+
+When you are Syncing OmniFocus, 
+a server you choose keeps a copy of your database, 
+so that it’s always available wherever you are.
+With each sync,
+OmniFocus compares your local data with what’s on the server 
+and updates each as needed.
+
+OmniFocus automatically syncs whenever it’s connected to the internet. When connected, OmniFocus sends new changes to the sync server after one minute, or when opening or closing the app. At a minimum, OmniFocus checks with the server every hour, even if nothing has changed on the device. This helps ensure that your data from OmniFocus is always safe, secure, and most importantly — up to date.
+
+If you’ve made changes you want to view immediately on another device,
+you can perform a manual sync by
+using the Sync Now command,
+clicking or tapping
+
+Sync
+in the Toolbar,
+or pulling down to sync
+(on iPhone, iPad, or Apple Vision Pro),
+before switching devices.
+This syncs your latest changes up to the server,
+so that when you launch OmniFocus on the other devices,
+all you have to do is sync to ensure that all of your changes are there…
+and remember that sync also normally happens when you open the app,
+so using Sync Now on the second device
+probably won’t be necessary.
+
+OmniFocus uses push notifications for even more robust synchronization support. This feature notifies OmniFocus on your other devices that a sync is needed, whenever you make a change. With push notifications, manual syncing should rarely be required. See our OmniFocus Push-triggered sync support article for more information on how it works.
+
+For options related to push notification sync, select the Push option in Sync Settings.
+
+## Encrypted Sync
+
+OmniFocus uses HTTPS to encrypt your data while communicating with sync servers that support it (including the Omni Sync Server). Additionally, all current OmniFocus databases set up to sync with remote servers are also encrypted prior to transit, and remain encrypted on the server.
+
+Encryption was introduced in
+OmniFocus 2.6 for Mac and OmniFocus 2.15 for iOS.
+Upgrading from an earlier version of OmniFocus
+will require Migrating Your Database.
+
+Encryption is done by OmniFocus on your Mac, iPhone, iPad, or Apple Watch at the time the data is transmitted to the sync server. This means that regardless of the sync destination (Omni Sync Server or another Advanced (WebDAV) server), encryption-based security is preserved. Though your database is encrypted while on the server, OmniFocus doesn’t actively encrypt data while it is stored on your local device, instead deferring to any system-level encryption you have in place.
+
+Technical details of the encryption scheme for OmniFocus can be found in this forum post.
+
+## Setting a Separate Encryption Passphrase
+
+By default, OmniFocus encrypts your database on the server using the password you chose when setting up your sync account. When selecting the Encryption row of Sync Settings, the resulting view will confirm Encryption active and Passwords are linked. For an extra layer of security, you can use a distinct encryption passphrase by clicking or tapping Change Passphrase.
+
+When you click Change Passphrase, you are prompted to enter a new passphrase, which will be used to encrypt your database on the server. After setting a new encryption passphrase the Encryption settings will update to read Passwords are distinct. You can link them again by clicking Link Passwords, and entering your current encryption passphrase, or change the encryption passphrase to something new using Change Passphrase.
+
+If you change the encryption passphrase on one device, all the other devices that you are syncing will prompt you to enter the new passphrase, before that device can receive further updates from the server. This is to guarantee that your end-to-end encryption remains secure across all devices.
+
+## Syncing OmniFocus
+
+Establishing a cloud-connected copy of your database
+is a great way to keep OmniFocus updated across all your devices.
+Even if you’re only using OmniFocus on a single device,
+we recommend syncing,
+for the automated data backup it provides.
+
+To configure syncing,
+or change your current sync settings,
+open Settings…
+from the OmniFocus Menu
+(or use Command+,).
+On iPhone, iPad, and Apple Vision Pro,
+you can also tap
+
+More Menu
+in the Toolbar,
+then tap
+
+Settings.
+On Apple Watch,
+tap
+
+Settings
+on the main OmniFocus screen.
+
+Once you are in Settings,
+click on the Sync settings pane (on Mac),
+tap the Sync settings row (on iPhone, iPad, or Apple Vision Pro),
+or tap Sync Setup (on Apple Watch).
+
+Please keep your sync password
+(and separate
+Encryption
+passphrase, if you use one) in a safe place.
+If you lose these, you will lose access to your data.
+Our Support Humans can help you
+reset your Omni Account password,
+but it is not possible to reset your encryption phrase,
+if you lose it.
+
+Select one of the sync options.
+Depending on your selection,
+additional information may show in the right pane (Mac),
+or on a second screen (iPhone, iPad, or Apple Vision Pro)
+
+Off
+
+Omni Account
+
+Account Name
+
+Password
+
+Reveal Stored Password
+
+Manage Your Omni Account
+
+Advanced (WebDAV)
+
+Server Address
+
+Account Name
+
+Password
+
+Reveal Stored Password
+
+Additional options will display,
+once you have configured a sync account:
+
+Encryption
+
+Database Format
+
+Sync Log
+
+Registered Devices
+
+Push
+
+Replace Sync Data
+
+Turn Sync Off
+
+The rest of this section provides more detail
+about each of the settings linked above,
+beginning with options for syncing.
+
+## Sync: Off
+
+This setting isn’t recommended,
+but if you want to exclusively use OmniFocus
+on your Mac, iPhone, iPad, or Apple Vision Pro,
+and syncing to a remote server is either not allowed
+or simply not desired,
+you can choose to leave sync turned off.
+
+In all other cases,
+having a cloud-based copy of your data
+is a great way to know that your work won’t be lost,
+if anything happens to the device you are using.
+
+## Sync: Omni Account
+
+Omni maintains the Omni Sync Server,
+which is designed to work well with OmniFocus,
+while providing unique features like Mail Drop.
+We recommend this as the best sync solution for most users,
+since it’s the one for which we can provide
+Support,
+and it also happens to be free!
+
+If you choose to entrust your data with the Omni Sync Server,
+we’ll treat it with utmost care and responsibility.
+Please see our Terms of Service
+and Privacy Policy,
+to learn more.
+
+If you have an Omni Account,
+you can use our sync service.
+If you don’t yet have an account,
+and want to use the Omni Sync Server,
+get started by
+creating a new Omni Account.
+
+## Sync: Advanced (WebDAV)
+
+Omni Sync Server
+is a great solution for most OmniFocus users,
+but if your sync needs require that your data
+be kept completely within a system you control,
+you can configure OmniFocus to sync using another WebDAV server.
+
+We are not able to provide support for third party servers,
+so this option is not recommended unless you have a specific need,
+and you have the technical knowledge
+for server configuration and administration.
+OmniFocus sync is compatible with any WebDAV standards-compliant server,
+whether remote (there are many fine providers available)
+or hosted on your own Mac.
+
+If data privacy is your primary concern when syncing,
+you may also wish to turn off Push syncing.
+Push registrations contain nothing specific to your database,
+but do represent information exchanged outside your server.
+Read our
+OmniFocus Push-triggered sync
+support article to learn more,
+and determine whether push sync is right for your needs.
+
+## Cloud Storage and File Sharing
+
+Though services such as Dropbox,
+OneDrive,
+and Google Drive
+are great for file sharing,
+they don’t handle OmniFocus data properly.
+
+Using a file sharing service as a place to store your OmniFocus data
+can corrupt it.
+Please do not use file sharing services
+as a means of synchronizing your OmniFocus data,
+or non-iCloud Drive services
+for storing your OmniFocus data.
+
+## Account Name and Password
+
+These fields allow you to enter the sync account name and password.
+
+The account name cannot be changed while sync is turned on.
+To switch sync accounts,
+tap Turn Sync Off,
+then enter information for the new account.
+
+## Database Format
+
+This row indicates whether
+you are running the most recent database format version,
+or if there is an available upgrade.
+
+It will either indicate the current version number,
+or Upgrade Available.
+
+## Encryption
+
+Check whether your OmniFocus database is encrypted on the server,
+and optionally choose a separate encryption passphrase,
+which is distinct from your sync password.
+
+Read the Encrypted Sync section above, as well as our
+Frequently asked questions about OmniFocus encryption
+support article, to learn more about encryption and OmniFocus.
+
+## Manage Your Omni Account
+
+Opens a link to the Omni Sync Server,
+where you can change your password,
+update your email address,
+turn on Mail Drop,
+and access your sync server data.
+
+## Push
+
+Check the status of push-triggered sync on your sync account
+(it’s set to On by default).
+This feature offers faster, more frequent syncs.
+
+Read our
+OmniFocus Push-triggered sync
+support article, to learn more about push-triggered sync.
+
+## Registered Devices
+
+View a list of devices registered to sync with your cloud database,
+along with some other useful information:
+the entry for your current device is highlighted in purple,
+and the day a device last synced is shown next to it
+(if a device hasn’t synced in over a week,
+the last sync date is highlighted in yellow).
+
+You can click or tap a row,
+and then Unregister Selected Devices
+to remove any devices you no longer want to sync
+with your account.
+
+## Replace Sync Data
+
+Replace the OmniFocus data on the sync server
+with the data stored on your Mac, iPhone, iPad, or Apple Vision Pro.
+
+This can be used when you encounter a sync conflict,
+and you are sure that your local data is the correct version.
+
+This may also be a good time to check our
+Online Support site,
+or talk to our
+Support Humans.
+
+## Reveal Stored Password
+
+View the password for your sync account,
+which is stored and encrypted on your device.
+
+This requires granting OmniFocus permission
+using Touch ID, Face ID, or Optic ID,
+to ensure another person using your device
+will not be able to see your password.
+
+## Sync Log
+
+The sync log lists recent OmniFocus sync activity,
+the reason for each sync,
+and the time and duration.
+
+If anything seems unusual here,
+you can copy the log for use when contacting
+our Support Humans.
+
+## Turn Sync Off
+
+Use OmniFocus with a local database,
+without syncing to any other location.
+
+If you need to switch sync accounts,
+click or tap this button
+to turn off the currently connected account,
+and then connect to the new one.
+
+Leaving sync turned off is not recommended.
+
+## Archiving in OmniFocus
+
+After using OmniFocus for some time, your OmniFocus database may become quite large. This can affect sync times and performance, especially if you are syncing with an iPhone, iPad, or Apple Watch. Most of your data is likely to be Completed or Dropped items, which you rarely need to reference, so OmniFocus includes an option to move some of that data to an Archive file. This gives you the option to review your older data when needed, while keeping your active data as streamlined as possible.
+
+To archive your old data, choose Archive Old Items… from the File menu. A sheet appears with a date field; any items completed before that date, or dropped items that haven’t been changed since that date, will be moved to the archive.
+
+## Creating an Archive
+
+The first time that you use Archive Old Items… or Open Archive… in OmniFocus 4, you will be asked to choose a folder where you would like your OmniFocus archive to be stored. This may be a folder with an existing archive, or it may be a folder in which you would like to create a new archive.
+
+OmniFocus 4 supports storing your OmniFocus archive anywhere on your local system, instead of requiring the archive to be stored in the same location as your primary OmniFocus data. Two places to consider are the OmniFocus folder which is automatically created in iCloud Drive, or in an OmniFocus folder that you create in your Documents folder.
+
+Once you have selected a location for your OmniFocus archive, that location will be used each time you Archive Old Items… or Open Archive…. If you would like to change this location, move your current OmniFocus archive file (Archive.ofocus-archive) out of the selected folder. The next time you use an archive-related command, OmniFocus will prompt you to select a new location.
+
+## Importing an Archive
+
+If you would like to import your existing Archive file from OmniFocus 4, OmniFocus 3, or OmniFocus 2, but don’t yet want to archive additional items, select Open Archive… from the File menu. If you would like to import your existing Archive, and also want to archive additional items, select Archive Old Items… from the File menu.
+
+You must then select the location where you want the imported Archive file to be stored (not the location of the Archive file to import). If you have recently installed and configured OmniFocus, you will likely be shown a location in iCloud Drive. You are welcome to choose any location in iCloud Drive, or on your local hard drive, but please read the note about Cloud Storage & File Sharing before selecting another cloud storage location.
+
+As long as the location you have chosen to store your imported Archive file doesn’t already contain an OmniFocus 4 Archive file, OmniFocus 4 will search for an OmniFocus 3 archive; if it can’t find one, it will search for an OmniFocus 2 archive. You won’t be asked where to select an import location, as OmniFocus 4 already knows where to look. If an existing Archive file is found, OmniFocus 4 will offer to import it, specifying which version of OmniFocus last updated the archive; if multiple Archive files are found, OmniFocus 4 will offer to import the most recent.
+
+Depending on which command you selected from the File menu, you will be presented with options to Import Archive, Create New Archive, or Cancel; please read the available options, and select the best choice.
+
+If you have an Archive file that you would like to import, but which is no longer stored in the default location for an earlier version of OmniFocus, you can still import it. Place it in the same folder you are going to select after using either Open Archive… or Archive Old Items…; OmniFocus 4 will detect that it is from an earlier version, and offer to import it.
+
+## Restoring from an Archive
+
+If you ever want to look at your archived data, choose Open Archive… from the File menu; your archive opens in its own window. To retrieve items from an archive you are browsing, drag and drop them into the desired location in your main OmniFocus window (copy and paste works, as well). In either case, a copy remains behind in the archives; the archived copy can be retained as a record or manually deleted to keep things tidy.
+
+## Backups of OmniFocus Data
+
+Backups are handled differently on Mac than they are an iPhone, iPad, or Apple Vision Pro, but on every device our goal to ensure that your data is safe, and can easily be restored, if needed.
+
+## Backups on Mac
+
+On Mac, OmniFocus automatically backs up your data once every two hours, and keeps up to 100 backups of your data at a time. This is about two weeks worth if you run OmniFocus continuously, but is more for most people, since backups do not happen unless OmniFocus is running. Backups are also made prior to changing sync accounts, migrating your data, and even before restoring from a backup.
+
+To restore a backed-up version of your database, choose Show Backups in Finder from the File menu, then double-click on the backup that you would like to view. It opens in its own separate OmniFocus window, so you can determine if it is the backup that you want to use. If you’d like to use this backup, click Revert to This Backup to replace your primary OmniFocus data with the data contained in the backup. If you are syncing, this will also force all of your other devices to re-sync, bringing them all up to date.
+
+OmniFocus 4 changes where OmniFocus Backups are stored on Mac, both to make it easier to find them, and to make it easier to include them in your Mac backups. The location depends on whether you are using iCloud to sync your Desktop & Documents folders:
+
+If you are not syncing your Desktop & Documents folders,
+then you will have a special OmniFocus folder inside your Documents folder, 
+which contains a Backups folder. 
+This folder isn’t actually part of your Documents folder, 
+but is in a special location inside the OmniFocus storage on your system, 
+which allows macOS to show it here.
+
+If you are syncing your Desktop & Documents folders,
+this folder can be found in On My Mac, 
+which you can add to your Finder sidebar in Finder Settings.
+
+To learn more, please read these Apple User Guide articles:
+
+Store files in iCloud Drive on Mac includes a section on Store your Desktop and Documents folders in iCloud Drive
+
+Customize the Finder sidebar on Mac
+
+## Backups on iPhone, iPad, and Apple Vision Pro
+
+On iPhone, iPad, or Apple Vision Pro, OmniFocus automatically backs up your data once per day, and can store backups on your local device, or in iCloud Drive.
+
+More information about Backups on iPhone, iPad, or Apple Vision Pro
+can be found in the
+Database Settings
+section.
+
+## Migrating Your Database
+
+After updating from older to newer versions of OmniFocus,
+you may be prompted to migrate your database to a newer format,
+capable of supporting the latest features.
+
+OmniFocus 4.0
+was fully sync compatible
+with the latest release of OmniFocus 3,
+though a migration may be required
+if you had been syncing with older versions of OmniFocus.
+
+OmniFocus 4.7 introduced new features,
+which require a database migration.
+Though migration is required to access the new features,
+you may postpone migration if you choose.
+
+When you run a version of OmniFocus
+which is compatible with a new database format,
+and all syncing copies of OmniFocus have also been updated to support the new format,
+you will see a Migration window.
+This can also be opened by using the
+Migrate Database…
+command.
+
+The migration process differs,
+depending on which version of OmniFocus you are using.
+
+When using OmniFocus 4.7 or later:
+
+You will be shown a list of all devices
+which have synced with your database
+in the last 21 days.
+
+This list includes devices running a compatible version,
+devices which can be updated to a compatible version,
+and devices which cannot be updated to a compatible version.
+
+You can choose to Migrate Now or Migrate Later.
+
+If you choose Migrate Now,
+you will be prompted for confirmation before migration.
+Please read the confirmation carefully,
+to avoid unexpected results.
+
+If you choose Migrate Later,
+you will be prompted again in 14 days.
+If you would like to migrate before then,
+use the
+Migrate Database…
+command.
+
+If you are unsure whether you have successfully migrated,
+you can check the 
+Database Format
+row in 
+Sync Settings
+on Mac, iPhone, iPad, or Apple Vision Pro,
+when running OmniFocus 4.7 or later.
+
+The row will either indicate the current version number,
+or Upgrade Available.
+
+When using OmniFocus 4.6.1 or earlier:
+
+If you have been using a very old version of OmniFocus,
+on a device which is syncing with your current database,
+it may not be eligible for migration to the new database format.
+
+If this is the case,
+it will be listed in the Migration window,
+and you will be asked to disconnect the older version.
+
+Choose Show Devices,
+then tap or click Registered Devices,
+and Unregister the older version.
+
+When all of your devices
+are running OmniFocus versions
+which support the latest database format,
+you can select Migrate Database,
+and OmniFocus will sync the updated database to all of your devices.
+
+If you choose Later,
+you will be prompted again in 14 days.
+If you would like to migrate before then,
+use the
+Migrate Database…
+command.
+
+If you prefer to maintain sync compatibility
+with a very old version of OmniFocus,
+you can choose not to update to the new database format.
+Please note that newer features of OmniFocus
+which require the updated format
+will not be available on any devices
+syncing with that database.
+
+OmniFocus automatically makes
+Backups of OmniFocus Data
+before migrating,
+against the unlikely chance that something goes wrong during migration.
+
+## Migrating Your Archive
+
+OmniFocus 4.7 and later
+will automatically migrate your Archive
+to the latest database format,
+once your primary database has been migrated.
+
+Migration will happen the first time you use the
+Open Archive… or
+Archive Old Items…
+commands.
+
+## Migrating Other Databases
+
+OmniFocus 4.7 and later
+supports migrating databases
+that are neither your primary (syncing) database,
+nor your Archive database.
+
+To migrate additional databases,
+open them on your Mac
+(you will see a
+Document Notice Bar
+indicating that this is not your primary database),
+and then select the Migrate Database… command.
+
+## Exporting from OmniFocus
+
+Your OmniFocus data belongs to you. If you want to send it to other applications, run scripts on it, publish it on the web, or do other exciting stuff with it that we haven’t even thought of, you’re more than welcome to export it to the format of your liking.
+
+Exporting on Mac offers a variety of formats;
+exporting on iPhone, iPad, or Apple Vision Pro offers the CSV format.
+If there is another export format you would find valuable
+on iPhone, iPad, or Apple Vision Pro,
+please
+Email Support
+and let us know.
+
+To export your data on iPhone, iPad, or Apple Vision Pro, use Export to CSV in Database Settings.
+
+To export your data on Mac, choose Export… from the File menu, and then choose a format and a location. The available formats are:
+
+OmniFocus Document — This is an ordinary OmniFocus document, like the one that you use for your primary OmniFocus database. If you open this file in OmniFocus, it will appear in its own window, and you can work with it normally, including moving items into your primary OmniFocus database. Keep in mind that most settings are stored in and read from your primary database, rather than being pulled from the document that you are viewing, which can result in unexpected behavior.
+
+Plain Text — This is a lightweight plain text version of your data, able to be opened in the text editor of your choice. OmniFocus’s plain text export is inspired by TaskPaper, the to-do list editor from Hog Bay Software. This export should be generally compatible with TaskPaper, and able to be imported with a minimum of fuss. See our OmniFocus TaskPaper Reference Guide support article for more information.
+
+Simple HTML — This is a single-file HTML version of your data; the stylesheet and even the icons are embedded in the HTML. If you are proficient with CSS, you should be able to restyle the result however you like.
+
+Comma Separated Values (CSV and CSV UTF-16) — CSV is an open syntax for applications old and new, on all platforms: all of your data in a plain text file with its columns separated by commas. Once you have your data in CSV format, it’s easy to run scripts on it, convert it to some other format, or open it in applications that understand it (like OmniPlan). If you’re having trouble persuading other applications to read the non-ASCII characters in your CSV file, such as accented letters or non-Roman characters, try exporting with the UTF–16 CSV option.
+
+Backup Document (OmniFocus) — This export option creates a file in a format (.ofocus-backup) that is almost the same as the standard OmniFocus database format, with one key difference: unlike a standard OmniFocus database file, when you open a backup in OmniFocus, the option to Revert to This Backup appears right below the toolbar. Click this button to replace your primary OmniFocus data with the data contained in the backup. If you are syncing, this will also force all of your other devices to re-sync, bringing them all up to date.

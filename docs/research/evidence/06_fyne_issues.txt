@@ -1,0 +1,4 @@
+#2777 state=open closed_at=null created=2022-02-14T09:17:57Z title=Chinese input method string truncated when typing into `widget.NewEntryWithData'  comments=13 url=https://github.com/fyne-io/fyne/issues/2777
+#618 state=open closed_at=null created=2020-01-15T12:17:28Z title=The input method is located outside the app comments=11 url=https://github.com/fyne-io/fyne/issues/618
+#6606 state=closed closed_at=2026-10-19T21:15:00Z created=2026-10-15T07:47:03Z title=Chinese IME candidate window is positioned at the top-left instead of below the focused Entry/search box comments=1 url=https://github.com/fyne-io/fyne/issues/6606
+#142 state=open closed_at=null created=2019-03-04T00:10:39Z title=Add drag and drop support comments=45 url=https://github.com/fyne-io/fyne/issues/142

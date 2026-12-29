@@ -1,0 +1,28 @@
+# 构建产物
+/todo
+/todo.exe
+/bin/
+/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# 本地数据（正式数据目录在 %LOCALAPPDATA%，这里只防开发时误放）
+/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# 原型与临时产物
+/tmp/
+*.log
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
