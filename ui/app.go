@@ -17,6 +17,9 @@ import (
 type Service interface {
 	InboxWithCompleted(ctx context.Context) ([]core.Task, error)
 	Today(ctx context.Context) ([]core.Task, error)
+	ThisWeek(ctx context.Context) ([]core.TaskSection, error)
+	ThisMonth(ctx context.Context) ([]core.TaskSection, error)
+	Anytime(ctx context.Context) ([]core.Task, error)
 	TodayDate() string
 	TaskOverdue(task core.Task) bool
 	TaskPlannedOverdue(task core.Task) bool
@@ -27,6 +30,10 @@ type Service interface {
 	DeleteTask(ctx context.Context, id string) (core.Task, error)
 	Reschedule(ctx context.Context, id string, days int) (core.Task, error)
 	RescheduleOverdueToToday(ctx context.Context) ([]core.Task, error)
+	Rollover(ctx context.Context, id string, period core.RolloverPeriod) (core.Task, error)
+	RolloverOverdue(ctx context.Context, period core.RolloverPeriod) ([]core.Task, error)
+	Settings(ctx context.Context) (core.Settings, error)
+	SetWeekStart(ctx context.Context, weekStart core.WeekStart) (core.Settings, error)
 
 	CreateProject(ctx context.Context, in core.NewProject) (core.Project, error)
 	UpdateProject(ctx context.Context, id string, patch core.ProjectPatch) (core.Project, error)
@@ -105,6 +112,7 @@ type App struct {
 	svc Service
 
 	tasks            *mui.Signal[[]core.Task]
+	sections         *mui.Signal[[]core.TaskSection]
 	projects         *mui.Signal[[]core.Project]
 	selected         *mui.Signal[string]
 	showCompleted    *mui.Signal[bool]
@@ -113,6 +121,7 @@ type App struct {
 	draft            *mui.Signal[string]
 	notes            *mui.Signal[string]
 	view             *mui.Signal[string]
+	weekStart        *mui.Signal[string]
 	repeatKind       *mui.Signal[string]
 	repeatInterval   *mui.Signal[string]
 	repeatDayOfMonth *mui.Signal[string]
@@ -152,9 +161,14 @@ func NewApp(svc Service) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ui: load projects: %w", err)
 	}
+	settings, err := svc.Settings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ui: load settings: %w", err)
+	}
 	a := &App{
 		svc:                   svc,
 		tasks:                 mui.NewSignalFunc(tasks, tasksEqual),
+		sections:              mui.NewSignalFunc[[]core.TaskSection](nil, sectionsEqual),
 		projects:              mui.NewSignalFunc(projects, projectsEqual),
 		selected:              mui.NewSignal(""),
 		showCompleted:         mui.NewSignal(true),
@@ -163,6 +177,7 @@ func NewApp(svc Service) (*App, error) {
 		draft:                 mui.NewSignal(""),
 		notes:                 mui.NewSignal(""),
 		view:                  mui.NewSignal(viewInbox),
+		weekStart:             mui.NewSignal(string(settings.WeekStart)),
 		repeatKind:            mui.NewSignal(repeatNone),
 		repeatInterval:        mui.NewSignal(""),
 		repeatDayOfMonth:      mui.NewSignal(""),
@@ -223,7 +238,9 @@ func (a *App) installShortcuts() {
 }
 
 func (a *App) selectView(id string) {
-	if id != viewInbox && id != viewToday {
+	switch id {
+	case viewInbox, viewToday, viewWeek, viewMonth, viewAnytime:
+	default:
 		return
 	}
 	if a.view.Peek() == id {
@@ -237,9 +254,9 @@ func (a *App) sidebarPane() {
 		mui.SidebarSection("视图", nil, func() {
 			mui.SidebarItem(viewInbox, nil, "收件箱")
 			mui.SidebarItem(viewToday, nil, "今天")
-			mui.SidebarItem(viewWeek, nil, "本周").Disabled(true)
-			mui.SidebarItem(viewMonth, nil, "本月").Disabled(true)
-			mui.SidebarItem(viewAnytime, nil, "随时").Disabled(true)
+			mui.SidebarItem(viewWeek, nil, "本周")
+			mui.SidebarItem(viewMonth, nil, "本月")
+			mui.SidebarItem(viewAnytime, nil, "随时")
 			mui.SidebarItem(viewCompleted, nil, "已完成").Disabled(true)
 		})
 		// Reserved for the Goal list of a later ticket.
@@ -260,6 +277,18 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 			mui.Show(func() bool { return a.view.Get() == viewToday }, func() {
 				mui.Button("把逾期的改到今天").OnClick(a.rescheduleOverdueToToday)
 			})
+			mui.Show(func() bool {
+				view := a.view.Get()
+				return (view == viewWeek || view == viewMonth) && a.hasOverdue()
+			}, func() {
+				mui.Button(func() string { return a.rolloverAllLabel() }).OnClick(a.rolloverOverdue)
+			})
+			mui.Show(func() bool {
+				view := a.view.Get()
+				return view == viewWeek || view == viewMonth
+			}, func() {
+				a.weekStartSelect()
+			})
 			currentProject := mui.NewMemoFunc(func() []string {
 				if id, ok := projectIDFromView(a.view.Get()); ok {
 					return []string{id}
@@ -278,11 +307,21 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 				return "显示详情"
 			}).OnClick(func() { a.detailsOpen.Set(!a.detailsOpen.Peek()) })
 		})
-		list := mui.List(rows, func(item taskRowItem) string { return item.Task.ID }, a.taskRow).
+		list := mui.List(rows, func(item taskRowItem) string { return item.key() }, a.taskRow).
 			Select(a.selected).
-			RowLabel(func(item taskRowItem) string { return item.Task.Title }).
+			RowLabel(func(item taskRowItem) string {
+				if item.Header != "" {
+					return item.Header
+				}
+				return item.Task.Title
+			}).
 			RowStyle(rowStyle).
-			OnActivate(func(taskRowItem) { a.list.EditChosen() }).
+			Header(func(item taskRowItem) bool { return item.Header != "" }).
+			OnActivate(func(item taskRowItem) {
+				if item.Header == "" {
+					a.list.EditChosen()
+				}
+			}).
 			Reorder(a.reorderRows).
 			Label("任务列表").
 			Style(listStyle)
@@ -497,11 +536,12 @@ func (a *App) reload() {
 }
 
 func (a *App) loadView(id string) {
-	tasks, err := a.tasksForView(id)
+	tasks, sections, err := a.viewTasks(id)
 	if err != nil {
 		log.Printf("ui: reload view %q: %v", id, err)
 		return
 	}
+	a.sections.Set(sections)
 	a.tasks.Set(tasks)
 	if selected := a.selected.Peek(); selected != "" {
 		if !slices.ContainsFunc(tasks, func(task core.Task) bool { return task.ID == selected }) {
@@ -510,24 +550,44 @@ func (a *App) loadView(id string) {
 	}
 }
 
-func (a *App) tasksForView(id string) ([]core.Task, error) {
+func (a *App) viewTasks(id string) ([]core.Task, []core.TaskSection, error) {
 	ctx := context.Background()
 	switch id {
 	case viewToday:
-		return a.svc.Today(ctx)
+		tasks, err := a.svc.Today(ctx)
+		return tasks, nil, err
+	case viewWeek:
+		sections, err := a.svc.ThisWeek(ctx)
+		return flattenSections(sections), sections, err
+	case viewMonth:
+		sections, err := a.svc.ThisMonth(ctx)
+		return flattenSections(sections), sections, err
+	case viewAnytime:
+		tasks, err := a.svc.Anytime(ctx)
+		return tasks, nil, err
 	case viewInbox:
-		return a.svc.InboxWithCompleted(ctx)
+		tasks, err := a.svc.InboxWithCompleted(ctx)
+		return tasks, nil, err
 	}
 	if projectID, ok := projectIDFromView(id); ok {
-		return a.svc.ProjectTasks(ctx, projectID)
+		tasks, err := a.svc.ProjectTasks(ctx, projectID)
+		return tasks, nil, err
 	}
-	return a.svc.InboxWithCompleted(ctx)
+	tasks, err := a.svc.InboxWithCompleted(ctx)
+	return tasks, nil, err
 }
 
 func (a *App) viewHeading() string {
 	view := a.view.Get()
-	if view == viewToday {
+	switch view {
+	case viewToday:
 		return "今天"
+	case viewWeek:
+		return "本周"
+	case viewMonth:
+		return "本月"
+	case viewAnytime:
+		return "随时"
 	}
 	if projectID, ok := projectIDFromView(view); ok {
 		for _, project := range a.projects.Get() {
@@ -542,8 +602,15 @@ func (a *App) viewHeading() string {
 
 func (a *App) emptyListText() string {
 	view := a.view.Get()
-	if view == viewToday {
+	switch view {
+	case viewToday:
 		return "今天没有要做的任务，按 Enter 新建任务"
+	case viewWeek:
+		return "本周没有任务，按 Enter 新建任务"
+	case viewMonth:
+		return "本月没有任务，按 Enter 新建任务"
+	case viewAnytime:
+		return "随时没有任务，按 Enter 新建任务"
 	}
 	if _, ok := projectIDFromView(view); ok {
 		return "这个项目还没有任务，按 Enter 新建任务"
@@ -553,12 +620,38 @@ func (a *App) emptyListText() string {
 
 func (a *App) replaceTask(task core.Task) {
 	tasks := append([]core.Task(nil), a.tasks.Peek()...)
+	found := false
 	for i := range tasks {
 		if tasks[i].ID == task.ID {
 			tasks[i] = task
 			a.tasks.Set(tasks)
-			return
+			found = true
+			break
 		}
+	}
+	if !found {
+		return
+	}
+	sections := a.sections.Peek()
+	if len(sections) == 0 {
+		return
+	}
+	next := make([]core.TaskSection, len(sections))
+	changed := false
+	for i, section := range sections {
+		next[i] = section
+		for j := range section.Tasks {
+			if section.Tasks[j].ID == task.ID {
+				copyTasks := append([]core.Task(nil), section.Tasks...)
+				copyTasks[j] = task
+				next[i].Tasks = copyTasks
+				changed = true
+				break
+			}
+		}
+	}
+	if changed {
+		a.sections.Set(next)
 	}
 }
 

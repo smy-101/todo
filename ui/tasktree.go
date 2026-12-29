@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"slices"
 	"sort"
@@ -19,6 +20,20 @@ type taskRowItem struct {
 	Depth       int
 	HasChildren bool
 	Collapsed   bool
+
+	// Periodic views (This Week / This Month) put a section header row
+	// before each section's Tasks.
+	Key           string
+	Header        string
+	HeaderOverdue bool
+	Rollover      bool
+}
+
+func (item taskRowItem) key() string {
+	if item.Key != "" {
+		return item.Key
+	}
+	return item.Task.ID
 }
 
 func rowItemsEqual(a, b []taskRowItem) bool {
@@ -29,6 +44,10 @@ func rowItemsEqual(a, b []taskRowItem) bool {
 		if a[i].Depth != b[i].Depth ||
 			a[i].HasChildren != b[i].HasChildren ||
 			a[i].Collapsed != b[i].Collapsed ||
+			a[i].Key != b[i].Key ||
+			a[i].Header != b[i].Header ||
+			a[i].HeaderOverdue != b[i].HeaderOverdue ||
+			a[i].Rollover != b[i].Rollover ||
 			!a[i].Task.Equal(b[i].Task) {
 			return false
 		}
@@ -43,9 +62,13 @@ type taskDrag struct {
 }
 
 func (a *App) visibleRows() []taskRowItem {
+	view := a.view.Get()
+	if view == viewWeek || view == viewMonth {
+		return a.sectionRows(view, a.sections.Get())
+	}
 	return a.buildRows(
 		a.tasks.Get(),
-		a.view.Get(),
+		view,
 		a.collapsed.Get(),
 		a.showCompleted.Get(),
 	)
@@ -149,6 +172,10 @@ func (a *App) expandTask(id string) {
 }
 
 func (a *App) taskRow(item taskRowItem, r mui.ListRow) {
+	if item.Header != "" {
+		a.sectionHeaderRow(item)
+		return
+	}
 	task := item.Task
 	done := task.CompletedAt != nil
 	overdue := a.svc.TaskOverdue(task)
@@ -189,9 +216,39 @@ func (a *App) taskRow(item taskRowItem, r mui.ListRow) {
 		if overdue {
 			mui.Text("逾期").Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.NoShrink(true))
 		}
+		if item.Rollover {
+			mui.Button("顺延").
+				Label("顺延："+task.Title).
+				OnClick(func() { a.rolloverTask(task.ID) }).
+				Style(s.Padding(2, 6), s.FontSize(12), s.NoShrink(true))
+		}
+		if task.RolloverCount > 0 {
+			mui.Text(fmt.Sprintf("已顺延 %d 次", task.RolloverCount)).
+				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+		}
 		a.dateField(task.ID, datePlanned, dateFieldLabel(datePlanned, task))
 		a.dateField(task.ID, dateDeadline, dateFieldLabel(dateDeadline, task))
 	})
+}
+
+// sectionHeaderRow renders the pinned Overdue header or a Periodic view's
+// day / week header.
+func (a *App) sectionHeaderRow(item taskRowItem) {
+	textStyle := s.Of(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+	if item.HeaderOverdue {
+		textStyle = s.Of(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
+	}
+	mui.Row().
+		Style(
+			s.Direction(s.Horizontal),
+			s.Align(s.Center),
+			s.Width(s.Fill),
+			s.Padding(4, 0),
+			s.Background(s.Palette.Background),
+		).
+		Children(func() {
+			mui.Text(item.Header).Style(textStyle)
+		})
 }
 
 func (a *App) dragHandle(task core.Task) mui.Element {
@@ -247,7 +304,10 @@ func (a *App) collapseToggle(item taskRowItem) mui.Element {
 // another place in the list.
 func (a *App) reorderRows(rows []int, to int) {
 	view := a.view.Peek()
-	if len(rows) == 0 || view == viewToday {
+	if len(rows) == 0 {
+		return
+	}
+	if _, ok := projectIDFromView(view); !ok && view != viewInbox {
 		return
 	}
 	items := a.buildRows(a.tasks.Peek(), view, a.collapsed.Peek(), a.showCompleted.Peek())

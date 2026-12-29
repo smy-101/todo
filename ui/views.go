@@ -1,0 +1,181 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	mui "github.com/egoist/mygo/ui"
+
+	"todo/core"
+)
+
+var weekStartOptions = []string{
+	string(core.WeekStartMonday),
+	string(core.WeekStartSunday),
+	string(core.WeekStartSaturday),
+}
+
+var weekdayLabels = [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+
+func weekStartName(value string) string {
+	weekStart, err := core.ParseWeekStart(value)
+	if err != nil {
+		return value
+	}
+	return weekStart.Label()
+}
+
+func weekdayLabel(weekday time.Weekday) string {
+	return weekdayLabels[weekday]
+}
+
+// daySectionLabel names a day section of This Week, e.g. "12月29日 周二".
+func daySectionLabel(date string) string {
+	day, err := time.Parse(calendarDateLayout, date)
+	if err != nil {
+		return date
+	}
+	return fmt.Sprintf("%d月%d日 %s", int(day.Month()), day.Day(), weekdayLabel(day.Weekday()))
+}
+
+// weekSectionLabel names a week section of This Month, e.g.
+// "12月1日 – 12月6日".
+func weekSectionLabel(start, end string) string {
+	startDay, startErr := time.Parse(calendarDateLayout, start)
+	endDay, endErr := time.Parse(calendarDateLayout, end)
+	if startErr != nil || endErr != nil {
+		return start + " – " + end
+	}
+	return fmt.Sprintf("%d月%d日 – %d月%d日",
+		int(startDay.Month()), startDay.Day(), int(endDay.Month()), endDay.Day())
+}
+
+func sectionHeader(view string, section core.TaskSection) string {
+	if section.Overdue {
+		return "逾期"
+	}
+	if view == viewWeek {
+		return daySectionLabel(section.Start)
+	}
+	return weekSectionLabel(section.Start, section.End)
+}
+
+func sectionKey(section core.TaskSection) string {
+	if section.Overdue {
+		return "section:overdue"
+	}
+	return "section:" + section.Start + ":" + section.End
+}
+
+// sectionRows flattens a periodic view's sections into list rows: one header
+// row per section followed by its Tasks.
+func (a *App) sectionRows(view string, sections []core.TaskSection) []taskRowItem {
+	var out []taskRowItem
+	for _, section := range sections {
+		if len(section.Tasks) == 0 {
+			continue
+		}
+		out = append(out, taskRowItem{
+			Key:           sectionKey(section),
+			Header:        sectionHeader(view, section),
+			HeaderOverdue: section.Overdue,
+		})
+		for _, task := range section.Tasks {
+			out = append(out, taskRowItem{Task: task, Rollover: section.Overdue})
+		}
+	}
+	return out
+}
+
+func sectionsEqual(a, b []core.TaskSection) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Start != b[i].Start ||
+			a[i].End != b[i].End ||
+			a[i].Overdue != b[i].Overdue ||
+			!tasksEqual(a[i].Tasks, b[i].Tasks) {
+			return false
+		}
+	}
+	return true
+}
+
+func flattenSections(sections []core.TaskSection) []core.Task {
+	var tasks []core.Task
+	for _, section := range sections {
+		tasks = append(tasks, section.Tasks...)
+	}
+	return tasks
+}
+
+// hasOverdue reports whether the periodic view currently has an overdue
+// section.
+func (a *App) hasOverdue() bool {
+	for _, section := range a.sections.Get() {
+		if section.Overdue && len(section.Tasks) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// rolloverPeriod is the period the current week or month view rolls over to.
+func (a *App) rolloverPeriod() core.RolloverPeriod {
+	if a.view.Peek() == viewMonth {
+		return core.RolloverMonth
+	}
+	return core.RolloverWeek
+}
+
+// rolloverAllLabel names the one-click Rollover button of the current
+// periodic view, e.g. "全部顺延到下周一" or "全部顺延到下月 1 号".
+func (a *App) rolloverAllLabel() string {
+	if a.view.Get() == viewMonth {
+		return "全部顺延到下月 1 号"
+	}
+	return "全部顺延到下周一"
+}
+
+func (a *App) rolloverTask(id string) {
+	if _, err := a.svc.Rollover(context.Background(), id, a.rolloverPeriod()); err != nil {
+		log.Printf("ui: rollover task: %v", err)
+		return
+	}
+	a.reload()
+}
+
+func (a *App) rolloverOverdue() {
+	if _, err := a.svc.RolloverOverdue(context.Background(), a.rolloverPeriod()); err != nil {
+		log.Printf("ui: rollover overdue tasks: %v", err)
+		return
+	}
+	a.reload()
+}
+
+// weekStartSelect is the interim week-start setting control shown while a
+// periodic view is open, until the settings window arrives. Changing it takes
+// effect at once.
+func (a *App) weekStartSelect() mui.Element {
+	return mui.SelectNamed(a.weekStart, weekStartOptions, weekStartName).
+		Label("周起始日").
+		OnChange(a.onWeekStartChange).
+		Style(s.MinWidth(0))
+}
+
+func (a *App) onWeekStartChange() {
+	weekStart, err := core.ParseWeekStart(a.weekStart.Peek())
+	if err != nil {
+		log.Printf("ui: parse week start: %v", err)
+		return
+	}
+	if _, err := a.svc.SetWeekStart(context.Background(), weekStart); err != nil {
+		log.Printf("ui: set week start: %v", err)
+		return
+	}
+	a.reload()
+}

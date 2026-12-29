@@ -44,4 +44,7 @@ type Store interface {
 	RestoreProjectCascade(ctx context.Context, project Project, tasks []Task, cascadeDeletedAt time.Time) error
 	Projects(ctx context.Context, includeArchived bool) ([]Project, error)
 	TrashProjects(ctx context.Context) ([]Project, error)
+
+	GetSetting(ctx context.Context, key string) (string, error)
+	SetSetting(ctx context.Context, key, value string) error
 }

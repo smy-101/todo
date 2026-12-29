@@ -1,0 +1,269 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// TaskSection is one dated group of a periodic View: a day of This Week, a
+// week of This Month, or the pinned Overdue section both start with.
+type TaskSection struct {
+	// Start and End are the first and last local calendar day the section
+	// covers, as YYYY-MM-DD. Both are empty for the Overdue section.
+	Start string
+	End   string
+	// Overdue marks the section that pins overdue Tasks above the dated
+	// sections.
+	Overdue bool
+	// Tasks are the section's Tasks, in Order.
+	Tasks []Task
+}
+
+// RolloverPeriod names the periodic View a Rollover advances to.
+type RolloverPeriod string
+
+const (
+	// RolloverWeek moves a Task to the start of next week.
+	RolloverWeek RolloverPeriod = "week"
+	// RolloverMonth moves a Task to the 1st of next month.
+	RolloverMonth RolloverPeriod = "month"
+)
+
+// ThisWeek lists unfinished Tasks whose Planned Date falls in the week that
+// contains today, segmented by day from the configured week start (Monday by
+// default). Overdue Tasks come first in their own section instead of staying
+// in their day; days with no Tasks are left out.
+func (s *Service) ThisWeek(ctx context.Context) ([]TaskSection, error) {
+	weekStart, err := s.weekStart(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list this week: %w", err)
+	}
+	todayStr := s.today()
+	today, err := parseCalendarDate(todayStr)
+	if err != nil {
+		return nil, fmt.Errorf("core: list this week: %w", err)
+	}
+	start := weekStartDate(today, weekStart)
+	end := start.AddDate(0, 0, 6)
+	startStr, endStr := start.Format(dateLayout), end.Format(dateLayout)
+
+	tasks, err := s.store.UnfinishedTasks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list this week: %w", err)
+	}
+	var overdue []Task
+	byDate := make(map[string][]Task, 7)
+	for _, task := range tasks {
+		if task.PlannedDate == "" || task.PlannedDate < startStr || task.PlannedDate > endStr {
+			continue
+		}
+		if isTaskOverdue(task, todayStr) {
+			overdue = append(overdue, task)
+			continue
+		}
+		byDate[task.PlannedDate] = append(byDate[task.PlannedDate], task)
+	}
+	sections := make([]TaskSection, 0, 8)
+	if len(overdue) > 0 {
+		sections = append(sections, TaskSection{Overdue: true, Tasks: overdue})
+	}
+	for offset := range 7 {
+		date := start.AddDate(0, 0, offset).Format(dateLayout)
+		if len(byDate[date]) == 0 {
+			continue
+		}
+		sections = append(sections, TaskSection{Start: date, End: date, Tasks: byDate[date]})
+	}
+	return sections, nil
+}
+
+// ThisMonth lists unfinished Tasks whose Planned Date falls in the current
+// calendar month, segmented into the weeks (aligned to the configured week
+// start) that intersect the month. Overdue Tasks come first in their own
+// section instead of staying in their week; weeks with no Tasks are left out.
+func (s *Service) ThisMonth(ctx context.Context) ([]TaskSection, error) {
+	weekStart, err := s.weekStart(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list this month: %w", err)
+	}
+	todayStr := s.today()
+	today, err := parseCalendarDate(todayStr)
+	if err != nil {
+		return nil, fmt.Errorf("core: list this month: %w", err)
+	}
+	monthStart := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
+	monthEnd := monthStart.AddDate(0, 1, -1)
+	monthStartStr, monthEndStr := monthStart.Format(dateLayout), monthEnd.Format(dateLayout)
+
+	tasks, err := s.store.UnfinishedTasks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list this month: %w", err)
+	}
+	var overdue []Task
+	byDate := make(map[string][]Task)
+	for _, task := range tasks {
+		if task.PlannedDate == "" || task.PlannedDate < monthStartStr || task.PlannedDate > monthEndStr {
+			continue
+		}
+		if isTaskOverdue(task, todayStr) {
+			overdue = append(overdue, task)
+			continue
+		}
+		byDate[task.PlannedDate] = append(byDate[task.PlannedDate], task)
+	}
+	sections := make([]TaskSection, 0, 6)
+	if len(overdue) > 0 {
+		sections = append(sections, TaskSection{Overdue: true, Tasks: overdue})
+	}
+	for cursor := weekStartDate(monthStart, weekStart); !cursor.After(monthEnd); cursor = cursor.AddDate(0, 0, 7) {
+		segStart := cursor
+		if segStart.Before(monthStart) {
+			segStart = monthStart
+		}
+		segEnd := cursor.AddDate(0, 0, 6)
+		if segEnd.After(monthEnd) {
+			segEnd = monthEnd
+		}
+		var segTasks []Task
+		for day := segStart; !day.After(segEnd); day = day.AddDate(0, 0, 1) {
+			segTasks = append(segTasks, byDate[day.Format(dateLayout)]...)
+		}
+		if len(segTasks) == 0 {
+			continue
+		}
+		sections = append(sections, TaskSection{
+			Start: segStart.Format(dateLayout),
+			End:   segEnd.Format(dateLayout),
+			Tasks: segTasks,
+		})
+	}
+	return sections, nil
+}
+
+// Anytime lists unfinished Tasks that are classified (they have a parent,
+// Project or Task) but have no Planned Date. Unparented Tasks still belong
+// to Inbox and are left out.
+func (s *Service) Anytime(ctx context.Context) ([]Task, error) {
+	tasks, err := s.store.UnfinishedTasks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list anytime: %w", err)
+	}
+	out := make([]Task, 0, len(tasks))
+	for _, task := range tasks {
+		if task.PlannedDate == "" && task.ParentType != "" && task.ParentID != "" {
+			out = append(out, task)
+		}
+	}
+	return out, nil
+}
+
+// Rollover moves a Task into the next cycle of a periodic View: next Monday
+// for RolloverWeek (independent of the configured week start), or the 1st of
+// next month for RolloverMonth. The Task's Planned Date becomes that day and
+// its RolloverCount goes up by one.
+func (s *Service) Rollover(ctx context.Context, id string, period RolloverPeriod) (Task, error) {
+	target, err := s.rolloverTarget(period)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: rollover task: %w", err)
+	}
+	return s.changeTask(ctx, id, OpUpdate, func(task *Task, _ time.Time) bool {
+		task.PlannedDate = target
+		task.RolloverCount++
+		return true
+	})
+}
+
+// RolloverOverdue rolls over every overdue unfinished Task that belongs to
+// the periodic View: Planned Date in the current week or month. Each moved
+// Task gets the Rollover target date and one more RolloverCount.
+func (s *Service) RolloverOverdue(ctx context.Context, period RolloverPeriod) ([]Task, error) {
+	target, err := s.rolloverTarget(period)
+	if err != nil {
+		return nil, fmt.Errorf("core: rollover overdue tasks: %w", err)
+	}
+	todayStr := s.today()
+	today, err := parseCalendarDate(todayStr)
+	if err != nil {
+		return nil, fmt.Errorf("core: rollover overdue tasks: %w", err)
+	}
+	startStr, endStr, err := s.periodRange(ctx, period, today)
+	if err != nil {
+		return nil, fmt.Errorf("core: rollover overdue tasks: %w", err)
+	}
+	tasks, err := s.store.UnfinishedTasks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: rollover overdue tasks: %w", err)
+	}
+	now := s.nowUTC()
+	var updated []Task
+	for _, task := range tasks {
+		if task.PlannedDate == "" || task.PlannedDate < startStr || task.PlannedDate > endStr {
+			continue
+		}
+		if !isTaskOverdue(task, todayStr) {
+			continue
+		}
+		task.PlannedDate = target
+		task.RolloverCount++
+		task.UpdatedAt = now
+		task.UpdatedByDeviceID = s.deviceID
+		if err := s.store.UpdateTask(ctx, task, OpUpdate); err != nil {
+			return nil, fmt.Errorf("core: rollover overdue task %s: %w", task.ID, err)
+		}
+		updated = append(updated, task)
+	}
+	return updated, nil
+}
+
+// weekStart reads the configured week start day.
+func (s *Service) weekStart(ctx context.Context) (time.Weekday, error) {
+	settings, err := s.Settings(ctx)
+	if err != nil {
+		return time.Monday, err
+	}
+	return settings.WeekStart.Weekday(), nil
+}
+
+// weekStartDate returns the first day of the week that contains day, given
+// the weekday weeks start on.
+func weekStartDate(day time.Time, start time.Weekday) time.Time {
+	offset := (int(day.Weekday()) - int(start) + 7) % 7
+	return day.AddDate(0, 0, -offset)
+}
+
+// rolloverTarget returns the date Rollover moves Tasks to for period. Week
+// Rollover always lands on the next Monday, whatever day weeks start on.
+func (s *Service) rolloverTarget(period RolloverPeriod) (string, error) {
+	today, err := parseCalendarDate(s.today())
+	if err != nil {
+		return "", err
+	}
+	switch period {
+	case RolloverWeek:
+		return weekStartDate(today, time.Monday).AddDate(0, 0, 7).Format(dateLayout), nil
+	case RolloverMonth:
+		return time.Date(today.Year(), today.Month()+1, 1, 0, 0, 0, 0, time.UTC).Format(dateLayout), nil
+	default:
+		return "", fmt.Errorf("%w: %q", ErrInvalidRolloverPeriod, period)
+	}
+}
+
+// periodRange returns the first and last day of the period's current view.
+func (s *Service) periodRange(ctx context.Context, period RolloverPeriod, today time.Time) (string, string, error) {
+	switch period {
+	case RolloverWeek:
+		weekStart, err := s.weekStart(ctx)
+		if err != nil {
+			return "", "", err
+		}
+		start := weekStartDate(today, weekStart)
+		return start.Format(dateLayout), start.AddDate(0, 0, 6).Format(dateLayout), nil
+	case RolloverMonth:
+		monthStart := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
+		monthEnd := monthStart.AddDate(0, 1, -1)
+		return monthStart.Format(dateLayout), monthEnd.Format(dateLayout), nil
+	default:
+		return "", "", fmt.Errorf("%w: %q", ErrInvalidRolloverPeriod, period)
+	}
+}

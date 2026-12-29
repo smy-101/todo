@@ -29,4 +29,10 @@ var (
 	// RRULE: daily, every N days, weekly on chosen weekdays, or monthly on a
 	// day of the month.
 	ErrInvalidRepeatRule = errors.New("core: invalid repeat rule")
+	// ErrInvalidWeekStart reports that a week-start setting is not one of
+	// the supported days (Monday, Sunday or Saturday).
+	ErrInvalidWeekStart = errors.New("core: invalid week start")
+	// ErrInvalidRolloverPeriod reports that a Rollover names neither This
+	// Week nor This Month.
+	ErrInvalidRolloverPeriod = errors.New("core: invalid rollover period")
 )

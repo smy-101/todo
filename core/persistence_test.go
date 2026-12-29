@@ -36,17 +36,17 @@ func TestOpenInitializesSchemaDeviceAndWAL(t *testing.T) {
 
 	wantTables := []string{
 		"attachment", "device", "goal", "goal_log",
-		"outbox", "project", "schema_migrations", "task",
+		"outbox", "project", "schema_migrations", "setting", "task",
 	}
 	if got := tables(t, db); !slices.Equal(got, wantTables) {
 		t.Errorf("tables = %v, want %v", got, wantTables)
 	}
 
-	if got := intColumn(t, db, "SELECT COUNT(*) FROM schema_migrations"); got != 2 {
-		t.Errorf("schema_migrations rows = %d, want 2", got)
+	if got := intColumn(t, db, "SELECT COUNT(*) FROM schema_migrations"); got != 3 {
+		t.Errorf("schema_migrations rows = %d, want 3", got)
 	}
-	if got := intColumn(t, db, "SELECT MAX(version) FROM schema_migrations"); got != 2 {
-		t.Errorf("max schema_migrations.version = %d, want 2", got)
+	if got := intColumn(t, db, "SELECT MAX(version) FROM schema_migrations"); got != 3 {
+		t.Errorf("max schema_migrations.version = %d, want 3", got)
 	}
 
 	if got := intColumn(t, db, "SELECT COUNT(*) FROM device"); got != 1 {
@@ -74,8 +74,8 @@ func TestOpenInitializesSchemaDeviceAndWAL(t *testing.T) {
 	if got := st2.DeviceID(); got != deviceID {
 		t.Errorf("device id after reopen = %q, want %q", got, deviceID)
 	}
-	if got := intColumn(t, db, "SELECT COUNT(*) FROM schema_migrations"); got != 2 {
-		t.Errorf("schema_migrations rows after reopen = %d, want 2", got)
+	if got := intColumn(t, db, "SELECT COUNT(*) FROM schema_migrations"); got != 3 {
+		t.Errorf("schema_migrations rows after reopen = %d, want 3", got)
 	}
 	if got := intColumn(t, db, "SELECT COUNT(*) FROM device"); got != 1 {
 		t.Errorf("device rows after reopen = %d, want 1", got)
