@@ -104,16 +104,20 @@ var (
 type App struct {
 	svc Service
 
-	tasks         *mui.Signal[[]core.Task]
-	projects      *mui.Signal[[]core.Project]
-	selected      *mui.Signal[string]
-	showCompleted *mui.Signal[bool]
-	detailsOpen   *mui.Signal[bool]
-	creating      *mui.Signal[bool]
-	draft         *mui.Signal[string]
-	notes         *mui.Signal[string]
-	view          *mui.Signal[string]
-	list          *mui.ListElement[taskRowItem, string]
+	tasks            *mui.Signal[[]core.Task]
+	projects         *mui.Signal[[]core.Project]
+	selected         *mui.Signal[string]
+	showCompleted    *mui.Signal[bool]
+	detailsOpen      *mui.Signal[bool]
+	creating         *mui.Signal[bool]
+	draft            *mui.Signal[string]
+	notes            *mui.Signal[string]
+	view             *mui.Signal[string]
+	repeatKind       *mui.Signal[string]
+	repeatInterval   *mui.Signal[string]
+	repeatDayOfMonth *mui.Signal[string]
+	repeatWeekdays   [7]*mui.Signal[bool]
+	list             *mui.ListElement[taskRowItem, string]
 
 	sidebarWidth *mui.Signal[float32]
 	detailsWidth *mui.Signal[float32]
@@ -159,6 +163,9 @@ func NewApp(svc Service) (*App, error) {
 		draft:                 mui.NewSignal(""),
 		notes:                 mui.NewSignal(""),
 		view:                  mui.NewSignal(viewInbox),
+		repeatKind:            mui.NewSignal(repeatNone),
+		repeatInterval:        mui.NewSignal(""),
+		repeatDayOfMonth:      mui.NewSignal(""),
 		sidebarWidth:          mui.NewSignal[float32](200),
 		detailsWidth:          mui.NewSignal[float32](300),
 		collapsed:             mui.NewSignalFunc([]string{}, slices.Equal),
@@ -171,6 +178,9 @@ func NewApp(svc Service) (*App, error) {
 		completePrompt:        mui.NewSignal(false),
 		completePromptProject: mui.NewSignal(""),
 		completePromptTitle:   mui.NewSignal(""),
+	}
+	for i := range a.repeatWeekdays {
+		a.repeatWeekdays[i] = mui.NewSignal(false)
 	}
 	return a, nil
 }
@@ -328,6 +338,8 @@ func (a *App) detailsPane() {
 					mui.Text("所属项目").Style(mutedStyle)
 					a.projectSelect()
 				})
+				a.repeatEditor()
+				mui.Text(func() string { return "重复：" + a.repeatDescription(id) }).Style(mutedStyle)
 				subDraft := mui.NewSignal("")
 				mui.TextInput(subDraft).
 					Placeholder("添加子任务…").
@@ -349,6 +361,7 @@ func (a *App) detailsPane() {
 func (a *App) onSelectedChange(id, _ string) {
 	a.loadNotesFor(id, "")
 	a.loadTaskProject(id, "")
+	a.loadRepeatFor(id)
 }
 
 func (a *App) loadNotesFor(id, _ string) {
@@ -460,7 +473,9 @@ func (a *App) completeSelected() {
 		log.Printf("ui: complete task: %v", err)
 		return
 	}
-	a.replaceTask(updated)
+	// Completing a Recurring Task adds its next instance, so reload the view
+	// rather than only replacing the completed row.
+	a.reload()
 	a.askCompleteProject(updated.ID)
 }
 

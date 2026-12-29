@@ -81,12 +81,14 @@ type NewTask struct {
 }
 
 // TaskPatch describes the fields of a Task to change. Nil fields stay as they
-// are. A date field pointing at the empty string clears that date.
+// are. A date field pointing at the empty string clears that date; RepeatRule
+// pointing at the empty string clears the Repeat Rule and its series.
 type TaskPatch struct {
 	Title       *string
 	Notes       *string
 	PlannedDate *string
 	Deadline    *string
+	RepeatRule  *string
 }
 
 // CreateTask creates an uncategorised, dateless Task in the Inbox. The title
@@ -142,11 +144,14 @@ func (s *Service) changeTask(ctx context.Context, id string, op OutboxOp, change
 	return task, nil
 }
 
-// UpdateTask edits an existing Task's title, notes, Planned Date and/or
-// Deadline. A title is trimmed, and one that is empty or only whitespace is
-// refused with ErrEmptyTitle. Dates are local calendar days written as
-// YYYY-MM-DD; a date that is neither empty nor valid is refused with
-// ErrInvalidDate.
+// UpdateTask edits an existing Task's title, notes, Planned Date, Deadline
+// and/or Repeat Rule. A title is trimmed, and one that is empty or only
+// whitespace is refused with ErrEmptyTitle. Dates are local calendar days
+// written as YYYY-MM-DD; a date that is neither empty nor valid is refused
+// with ErrInvalidDate. A Repeat Rule is an RRULE string; anything that is
+// neither empty nor a supported rule is refused with ErrInvalidRepeatRule.
+// Setting a Repeat Rule on a Task without a series starts one; clearing the
+// Rule ends it.
 func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch) (Task, error) {
 	if patch.Title != nil {
 		title := strings.TrimSpace(*patch.Title)
@@ -169,6 +174,13 @@ func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch) (T
 		}
 		patch.Deadline = &date
 	}
+	if patch.RepeatRule != nil {
+		rrule, err := normalizeRepeatRule(*patch.RepeatRule)
+		if err != nil {
+			return Task{}, fmt.Errorf("core: update task: %w", err)
+		}
+		patch.RepeatRule = &rrule
+	}
 	return s.changeTask(ctx, id, OpUpdate, func(task *Task, _ time.Time) bool {
 		if patch.Title != nil {
 			task.Title = *patch.Title
@@ -182,16 +194,96 @@ func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch) (T
 		if patch.Deadline != nil {
 			task.Deadline = *patch.Deadline
 		}
+		if patch.RepeatRule != nil {
+			task.RepeatRule = *patch.RepeatRule
+			if task.RepeatRule == "" {
+				task.SeriesID = ""
+			} else if task.SeriesID == "" {
+				task.SeriesID = uuid.New()
+			}
+		}
 		return true
 	})
 }
 
-// CompleteTask marks a Task as completed.
+// CompleteTask marks a Task as completed. Completing a Recurring Task also
+// creates the next instance of its series right away: a new Task with the
+// same Title, Notes, parent, Repeat Rule and series id, whose Planned Date is
+// the next date the Rule lands on after this instance's Planned Date (or
+// after today when this instance has none). Each instance keeps its own id,
+// dates and state, so editing or rescheduling one instance never changes the
+// Rule or any other instance. Completing an already completed Task changes
+// nothing.
 func (s *Service) CompleteTask(ctx context.Context, id string) (Task, error) {
-	return s.changeTask(ctx, id, OpComplete, func(task *Task, now time.Time) bool {
-		task.CompletedAt = &now
-		return true
-	})
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: %s task: %w", OpComplete, err)
+	}
+	if task.CompletedAt != nil {
+		return task, nil
+	}
+	now := s.nowUTC()
+	var next *Task
+	if task.RepeatRule != "" {
+		next, err = s.nextInstance(ctx, &task, now)
+		if err != nil {
+			return Task{}, fmt.Errorf("core: complete task: %w", err)
+		}
+	}
+	task.CompletedAt = &now
+	task.UpdatedAt = now
+	task.UpdatedByDeviceID = s.deviceID
+	if err := s.store.UpdateTask(ctx, task, OpComplete); err != nil {
+		return Task{}, fmt.Errorf("core: %s task: %w", OpComplete, err)
+	}
+	if next != nil {
+		if err := s.store.CreateTask(ctx, *next); err != nil {
+			return Task{}, fmt.Errorf("core: complete task: create next instance: %w", err)
+		}
+	}
+	return task, nil
+}
+
+// nextInstance builds the instance that follows task when a Recurring Task is
+// completed, and stamps task with its series id if it had none yet.
+func (s *Service) nextInstance(ctx context.Context, task *Task, now time.Time) (*Task, error) {
+	rule, err := ParseRepeatRule(task.RepeatRule)
+	if err != nil {
+		return nil, err
+	}
+	base := task.PlannedDate
+	if base == "" {
+		base = s.today()
+	}
+	nextDate, err := rule.NextDate(base)
+	if err != nil {
+		return nil, err
+	}
+	rrule, err := rule.RRULE()
+	if err != nil {
+		return nil, err
+	}
+	if task.SeriesID == "" {
+		task.SeriesID = uuid.New()
+	}
+	sortOrder, err := s.store.NextTaskSortOrder(ctx, task.ParentType, task.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	return &Task{
+		ID:                uuid.New(),
+		Title:             task.Title,
+		Notes:             task.Notes,
+		ParentType:        task.ParentType,
+		ParentID:          task.ParentID,
+		PlannedDate:       nextDate,
+		SortOrder:         sortOrder,
+		RepeatRule:        rrule,
+		SeriesID:          task.SeriesID,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+		UpdatedByDeviceID: s.deviceID,
+	}, nil
 }
 
 // resolveParent validates that parent names an existing, live container, or

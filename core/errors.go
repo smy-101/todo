@@ -25,4 +25,8 @@ var (
 	// ErrInvalidOrder reports that a reorder names a Task that is not a
 	// sibling under the given parent, or names one twice.
 	ErrInvalidOrder = errors.New("core: invalid task order")
+	// ErrInvalidRepeatRule reports that a Repeat Rule is not a supported
+	// RRULE: daily, every N days, weekly on chosen weekdays, or monthly on a
+	// day of the month.
+	ErrInvalidRepeatRule = errors.New("core: invalid repeat rule")
 )
