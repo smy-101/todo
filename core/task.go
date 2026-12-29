@@ -95,9 +95,20 @@ type TaskPatch struct {
 // is trimmed, and a title that is empty or only whitespace is refused with
 // ErrEmptyTitle.
 func (s *Service) CreateTask(ctx context.Context, in NewTask) (Task, error) {
+	return s.createTask(ctx, in, "")
+}
+
+// createTask creates a Task in the Inbox with an optional Planned Date, as
+// Quick Capture creates a dated Task in one write. The title is trimmed, and
+// a title that is empty or only whitespace is refused with ErrEmptyTitle.
+func (s *Service) createTask(ctx context.Context, in NewTask, plannedDate string) (Task, error) {
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
 		return Task{}, fmt.Errorf("core: create task: %w", ErrEmptyTitle)
+	}
+	planned, err := normalizeDate(plannedDate)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: create task: %w", err)
 	}
 	parent, err := s.resolveParent(ctx, TaskParent{Type: in.ParentType, ID: in.ParentID})
 	if err != nil {
@@ -114,6 +125,7 @@ func (s *Service) CreateTask(ctx context.Context, in NewTask) (Task, error) {
 		Notes:             in.Notes,
 		ParentType:        parent.Type,
 		ParentID:          parent.ID,
+		PlannedDate:       planned,
 		SortOrder:         sortOrder,
 		CreatedAt:         now,
 		UpdatedAt:         now,

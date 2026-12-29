@@ -35,4 +35,6 @@ var (
 	// ErrInvalidRolloverPeriod reports that a Rollover names neither This
 	// Week nor This Month.
 	ErrInvalidRolloverPeriod = errors.New("core: invalid rollover period")
+	// ErrInvalidGlobalHotkey reports that a global hotkey setting is empty.
+	ErrInvalidGlobalHotkey = errors.New("core: invalid global hotkey")
 )

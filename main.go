@@ -1,8 +1,10 @@
 // Command todo is the desktop app: a mygo native-UI window over the core and
-// SQLite store.
+// SQLite store, plus the persistent tray icon, global Quick Capture hotkey
+// and the always-on-top Quick Capture panel.
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"path/filepath"
@@ -12,8 +14,14 @@ import (
 	mui "github.com/egoist/mygo/ui"
 
 	"todo/core"
+	"todo/platform"
 	"todo/store"
 	appui "todo/ui"
+)
+
+const (
+	quickCaptureWidth  = 520
+	quickCaptureHeight = 108
 )
 
 func main() {
@@ -37,10 +45,26 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	settings, err := svc.Settings(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	mygo.App.SetName("Todo")
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		var quickCaptureWin *mygo.Window
+		capture, err := appui.NewCapture(svc, func(core.Task) {
+			app.Reload()
+		}, func() {
+			if quickCaptureWin != nil {
+				quickCaptureWin.Hide()
+			}
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+
+		mainWin := mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Todo",
 			Width:     1060,
 			Height:    720,
@@ -48,6 +72,68 @@ func main() {
 			MinHeight: 480,
 			Content:   mui.View(app.View),
 		})
+
+		quickCaptureWin = mygo.NewWindow(mygo.WindowOptions{
+			Title:             "快速捕获",
+			Width:             quickCaptureWidth,
+			Height:            quickCaptureHeight,
+			Hidden:            true,
+			Frameless:         true,
+			AlwaysOnTop:       true,
+			SkipTaskbar:       true,
+			DisableResize:     true,
+			DisableMinimize:   true,
+			DisableMaximize:   true,
+			DisableFullScreen: true,
+			Content:           mui.View(capture.View),
+		})
+		quickCaptureWin.OnClose(func(e *mygo.CloseEvent) {
+			if !e.Quitting {
+				e.PreventDefault()
+				quickCaptureWin.Hide()
+			}
+		})
+
+		showCapture := func() {
+			capture.Begin()
+			quickCaptureWin.Center()
+			quickCaptureWin.Show()
+			quickCaptureWin.Focus()
+			capture.FocusInput()
+		}
+
+		tray, trayErr := platform.NewTray(platform.TrayActions{
+			OpenMain: func() {
+				mainWin.Show()
+				mainWin.Focus()
+			},
+			QuickCapture: showCapture,
+			Quit:         func() { mygo.App.Quit() },
+		})
+		if trayErr != nil {
+			// Without the tray the Quit menu item is unreachable, so closing
+			// the main window must still be able to end the app; the hotkey
+			// still opens Quick Capture.
+			log.Println("tray:", trayErr)
+		} else {
+			mygo.App.OnWillQuit(func(*mygo.QuitEvent) { tray.Destroy() })
+			// Closing the main window keeps the tray icon and hotkey alive;
+			// the tray's 打开主窗口 brings it back.
+			mainWin.OnClose(func(e *mygo.CloseEvent) {
+				if !e.Quitting {
+					e.PreventDefault()
+					mainWin.Hide()
+				}
+			})
+			// Keep the app alive in the background while all windows are hidden.
+			mygo.App.OnWindowAllClosed(func() {})
+		}
+
+		hotkey := platform.NewHotkey(platform.MygoShortcuts{})
+		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { hotkey.Close() })
+		if err := hotkey.Bind(settings.GlobalHotkey, showCapture); err != nil {
+			log.Printf("global shortcut %q: %v", settings.GlobalHotkey, err)
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

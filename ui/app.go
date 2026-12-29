@@ -34,6 +34,8 @@ type Service interface {
 	RolloverOverdue(ctx context.Context, period core.RolloverPeriod) ([]core.Task, error)
 	Settings(ctx context.Context) (core.Settings, error)
 	SetWeekStart(ctx context.Context, weekStart core.WeekStart) (core.Settings, error)
+	PreviewQuickCapture(text string) core.QuickCapturePreview
+	QuickCapture(ctx context.Context, text string) (core.Task, error)
 
 	CreateProject(ctx context.Context, in core.NewProject) (core.Project, error)
 	UpdateProject(ctx context.Context, id string, patch core.ProjectPatch) (core.Project, error)
@@ -533,6 +535,13 @@ func (a *App) deleteSelected() {
 
 func (a *App) reload() {
 	a.loadView(a.view.Peek())
+}
+
+// Reload refreshes the main window's current View from core, for a write
+// made outside the window such as Quick Capture.
+func (a *App) Reload() {
+	a.reload()
+	a.reloadProjects()
 }
 
 func (a *App) loadView(id string) {

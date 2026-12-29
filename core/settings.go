@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,14 @@ const (
 
 // weekStartSettingKey is the setting row holding the week-start day.
 const weekStartSettingKey = "week_start"
+
+// globalHotkeySettingKey is the setting row holding the global Quick Capture
+// shortcut.
+const globalHotkeySettingKey = "global_hotkey"
+
+// DefaultGlobalHotkey is the global shortcut a fresh install binds to Quick
+// Capture.
+const DefaultGlobalHotkey = "Alt+Space"
 
 // Weekday returns the time.Weekday the setting names. An unknown value is
 // treated as Monday, the default.
@@ -59,27 +68,39 @@ func ParseWeekStart(value string) (WeekStart, error) {
 type Settings struct {
 	// WeekStart is the day a week starts on. The default is Monday.
 	WeekStart WeekStart
+	// GlobalHotkey is the system-wide accelerator that opens Quick Capture.
+	// The default is Alt+Space.
+	GlobalHotkey string
 }
 
-// defaultSettings is what a fresh install starts from: weeks begin on Monday.
+// defaultSettings is what a fresh install starts from: weeks begin on Monday
+// and Quick Capture is bound to Alt+Space.
 func defaultSettings() Settings {
-	return Settings{WeekStart: WeekStartMonday}
+	return Settings{WeekStart: WeekStartMonday, GlobalHotkey: DefaultGlobalHotkey}
 }
 
 // Settings returns the user's settings, with defaults filled in.
 func (s *Service) Settings(ctx context.Context) (Settings, error) {
-	raw, err := s.store.GetSetting(ctx, weekStartSettingKey)
+	settings := defaultSettings()
+	rawWeekStart, err := s.store.GetSetting(ctx, weekStartSettingKey)
 	if err != nil {
 		return Settings{}, fmt.Errorf("core: read settings: %w", err)
 	}
-	if raw == "" {
-		return defaultSettings(), nil
+	if rawWeekStart != "" {
+		weekStart, err := ParseWeekStart(rawWeekStart)
+		if err != nil {
+			return Settings{}, fmt.Errorf("core: read settings: %w", err)
+		}
+		settings.WeekStart = weekStart
 	}
-	weekStart, err := ParseWeekStart(raw)
+	rawHotkey, err := s.store.GetSetting(ctx, globalHotkeySettingKey)
 	if err != nil {
 		return Settings{}, fmt.Errorf("core: read settings: %w", err)
 	}
-	return Settings{WeekStart: weekStart}, nil
+	if rawHotkey != "" {
+		settings.GlobalHotkey = rawHotkey
+	}
+	return settings, nil
 }
 
 // SetWeekStart changes the day weeks start on and persists it. The change
@@ -92,5 +113,20 @@ func (s *Service) SetWeekStart(ctx context.Context, weekStart WeekStart) (Settin
 	if err := s.store.SetSetting(ctx, weekStartSettingKey, string(parsed)); err != nil {
 		return Settings{}, fmt.Errorf("core: set week start: %w", err)
 	}
-	return Settings{WeekStart: parsed}, nil
+	return s.Settings(ctx)
+}
+
+// SetGlobalHotkey changes the global Quick Capture accelerator and persists
+// it. The accelerator is trimmed; an empty one is refused with
+// ErrInvalidGlobalHotkey. Accelerator syntax is mygo's (e.g. "Alt+Space"),
+// which the app checks when it registers the shortcut.
+func (s *Service) SetGlobalHotkey(ctx context.Context, accelerator string) (Settings, error) {
+	trimmed := strings.TrimSpace(accelerator)
+	if trimmed == "" {
+		return Settings{}, fmt.Errorf("core: set global hotkey: %w", ErrInvalidGlobalHotkey)
+	}
+	if err := s.store.SetSetting(ctx, globalHotkeySettingKey, trimmed); err != nil {
+		return Settings{}, fmt.Errorf("core: set global hotkey: %w", err)
+	}
+	return s.Settings(ctx)
 }
