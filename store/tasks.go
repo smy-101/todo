@@ -191,10 +191,42 @@ func (s *Store) CompletedTasks(ctx context.Context) ([]core.Task, error) {
 	return scanTasks(rows)
 }
 
-// PurgeTask permanently deletes a Task row and records the write in the
-// outbox.
-func (s *Store) PurgeTask(ctx context.Context, task core.Task) error {
-	return s.writeTask(ctx, task, core.OpPurge, `DELETE FROM task WHERE id = ?`, task.ID)
+// PurgeTask permanently deletes a Task row and its Attachment rows and
+// records each write in the outbox, in one transaction.
+func (s *Store) PurgeTask(ctx context.Context, task core.Task, attachments []core.Attachment) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin purge task: %w", err)
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM task WHERE id = ?`, task.ID)
+	if err != nil {
+		return fmt.Errorf("store: purge task: %w", err)
+	}
+	if affected, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("store: purge task rows: %w", err)
+	} else if affected == 0 {
+		return fmt.Errorf("task %s: %w", task.ID, core.ErrNotFound)
+	}
+	if err := appendOutbox(ctx, tx, "task", task.ID, core.OpPurge, task, task.UpdatedAt); err != nil {
+		return err
+	}
+	for _, attachment := range attachments {
+		res, err := tx.ExecContext(ctx, `DELETE FROM attachment WHERE id = ?`, attachment.ID)
+		if err != nil {
+			return fmt.Errorf("store: purge attachment: %w", err)
+		}
+		if affected, err := res.RowsAffected(); err != nil {
+			return fmt.Errorf("store: purge attachment rows: %w", err)
+		} else if affected == 0 {
+			return fmt.Errorf("attachment %s: %w", attachment.ID, core.ErrNotFound)
+		}
+		if err := appendOutbox(ctx, tx, "attachment", attachment.ID, core.OpPurge, attachment, task.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // writeTask runs one Task write and its outbox entry in a single transaction.

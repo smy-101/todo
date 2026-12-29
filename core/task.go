@@ -461,39 +461,89 @@ func (s *Service) Completed(ctx context.Context) ([]Task, error) {
 	return tasks, nil
 }
 
-// DeleteTask soft-deletes a Task, moving it to the Trash. Deleting a Task that
-// is already in the Trash leaves its original deleted_at untouched.
+// DeleteTask soft-deletes a Task, moving it to the Trash together with its
+// live Attachments, which become invisible with it. Deleting a Task that is
+// already in the Trash leaves its original deleted_at untouched.
 func (s *Service) DeleteTask(ctx context.Context, id string) (Task, error) {
-	return s.changeTask(ctx, id, OpDelete, func(task *Task, now time.Time) bool {
-		if task.Deleted {
-			return false
-		}
-		task.Deleted = true
-		task.DeletedAt = &now
-		return true
-	})
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: delete task: %w", err)
+	}
+	if task.Deleted {
+		return task, nil
+	}
+	attachments, err := s.store.TaskAttachments(ctx, id, false)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: delete task: %w", err)
+	}
+	now := s.nowUTC()
+	task.Deleted = true
+	task.DeletedAt = &now
+	task.UpdatedAt = now
+	task.UpdatedByDeviceID = s.deviceID
+	for i := range attachments {
+		attachments[i].Deleted = true
+		attachments[i].DeletedAt = &now
+		attachments[i].UpdatedAt = now
+		attachments[i].UpdatedByDeviceID = s.deviceID
+	}
+	if err := s.store.DeleteTaskCascade(ctx, task, attachments); err != nil {
+		return Task{}, fmt.Errorf("core: delete task: %w", err)
+	}
+	return task, nil
 }
 
 // RestoreTask restores a soft-deleted Task out of the Trash, back to wherever
-// it was before deletion (Inbox, Completed, a parent, ...). Restoring a Task
-// that is not in the Trash changes nothing.
+// it was before deletion (Inbox, Completed, a parent, ...), along with the
+// Attachments that were deleted with it. Restoring a Task that is not in the
+// Trash changes nothing.
 func (s *Service) RestoreTask(ctx context.Context, id string) (Task, error) {
-	return s.changeTask(ctx, id, OpRestore, func(task *Task, _ time.Time) bool {
-		if !task.Deleted {
-			return false
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: restore task: %w", err)
+	}
+	if !task.Deleted {
+		return task, nil
+	}
+	var cascadeAt time.Time
+	if task.DeletedAt != nil {
+		cascadeAt = *task.DeletedAt
+	}
+	attachments, err := s.store.TaskAttachments(ctx, id, true)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: restore task: %w", err)
+	}
+	now := s.nowUTC()
+	restored := make([]Attachment, 0, len(attachments))
+	for _, attachment := range attachments {
+		if !attachment.Deleted || attachment.DeletedAt == nil || !attachment.DeletedAt.Equal(cascadeAt) {
+			continue
 		}
-		task.Deleted = false
-		task.DeletedAt = nil
-		return true
-	})
+		attachment.Deleted = false
+		attachment.DeletedAt = nil
+		attachment.UpdatedAt = now
+		attachment.UpdatedByDeviceID = s.deviceID
+		restored = append(restored, attachment)
+	}
+	task.Deleted = false
+	task.DeletedAt = nil
+	task.UpdatedAt = now
+	task.UpdatedByDeviceID = s.deviceID
+	if err := s.store.RestoreTaskCascade(ctx, task, restored); err != nil {
+		return Task{}, fmt.Errorf("core: restore task: %w", err)
+	}
+	return task, nil
 }
 
 // trashRetention is how long an entity must stay in the Trash before it may
 // be permanently deleted.
 const trashRetention = 30 * 24 * time.Hour
 
-// PurgeTask permanently deletes a Task from the Trash. It is refused until
-// the Task has spent at least 30 days in the Trash.
+// PurgeTask permanently deletes a Task and its Attachment records from the
+// Trash. It is refused until the Task has spent at least 30 days in the Trash.
+// After the records are gone, every blob whose SHA-256 no longer has any
+// Attachment record referencing it is deleted; a blob another record still
+// references is kept.
 func (s *Service) PurgeTask(ctx context.Context, id string) error {
 	task, err := s.store.GetTask(ctx, id)
 	if err != nil {
@@ -506,10 +556,31 @@ func (s *Service) PurgeTask(ctx context.Context, id string) error {
 	if now.Before(task.DeletedAt.Add(trashRetention)) {
 		return fmt.Errorf("core: purge task %s: %w", id, ErrPurgeTooEarly)
 	}
+	attachments, err := s.store.TaskAttachments(ctx, id, true)
+	if err != nil {
+		return fmt.Errorf("core: purge task: %w", err)
+	}
 	task.UpdatedAt = now
 	task.UpdatedByDeviceID = s.deviceID
-	if err := s.store.PurgeTask(ctx, task); err != nil {
+	if err := s.store.PurgeTask(ctx, task, attachments); err != nil {
 		return fmt.Errorf("core: purge task: %w", err)
+	}
+	seen := make(map[string]bool, len(attachments))
+	for _, attachment := range attachments {
+		if seen[attachment.SHA256] {
+			continue
+		}
+		seen[attachment.SHA256] = true
+		count, err := s.store.CountAttachmentsBySHA(ctx, attachment.SHA256)
+		if err != nil {
+			return fmt.Errorf("core: purge task: count attachments for %s: %w", attachment.SHA256, err)
+		}
+		if count > 0 {
+			continue
+		}
+		if err := s.removeBlob(attachment.SHA256); err != nil {
+			return fmt.Errorf("core: purge task: remove blob %s: %w", attachment.SHA256, err)
+		}
 	}
 	return nil
 }

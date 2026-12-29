@@ -37,4 +37,25 @@ var (
 	ErrInvalidRolloverPeriod = errors.New("core: invalid rollover period")
 	// ErrInvalidGlobalHotkey reports that a global hotkey setting is empty.
 	ErrInvalidGlobalHotkey = errors.New("core: invalid global hotkey")
+	// ErrAttachmentMissing reports that an Attachment's file is not on disk:
+	// a linked Attachment's original file, or an embedded blob.
+	ErrAttachmentMissing = errors.New("core: attachment file is missing")
+	// ErrAttachmentTooLarge reports that an Attachment is over 50 MB and was
+	// not confirmed with ConfirmLarge.
+	ErrAttachmentTooLarge = errors.New("core: attachment exceeds 50 MB")
+	// ErrInvalidAttachmentMode reports that an Attachment mode is neither
+	// embedded nor linked.
+	ErrInvalidAttachmentMode = errors.New("core: invalid attachment mode")
+	// ErrAttachmentNotImage reports that a thumbnail was requested for an
+	// Attachment that is not an image.
+	ErrAttachmentNotImage = errors.New("core: attachment is not an image")
+	// ErrAttachmentPathRequired reports that adding a file Attachment named no
+	// path and supplied no data.
+	ErrAttachmentPathRequired = errors.New("core: attachment path is required")
+	// ErrAttachmentNotFile reports that an Attachment path names a directory
+	// or another non-file entry.
+	ErrAttachmentNotFile = errors.New("core: attachment path is not a file")
+	// ErrAttachmentDirMissing reports that an Attachment operation needed the
+	// attachments directory, which the core was built without.
+	ErrAttachmentDirMissing = errors.New("core: attachments directory is not configured")
 )

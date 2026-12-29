@@ -27,7 +27,9 @@ type Store interface {
 	CreateTask(ctx context.Context, task Task) error
 	GetTask(ctx context.Context, id string) (Task, error)
 	UpdateTask(ctx context.Context, task Task, op OutboxOp) error
-	PurgeTask(ctx context.Context, task Task) error
+	DeleteTaskCascade(ctx context.Context, task Task, attachments []Attachment) error
+	RestoreTaskCascade(ctx context.Context, task Task, attachments []Attachment) error
+	PurgeTask(ctx context.Context, task Task, attachments []Attachment) error
 	ChildrenTasks(ctx context.Context, parentType, parentID string, includeDeleted bool) ([]Task, error)
 	ProjectTasks(ctx context.Context, projectID string, includeDeleted bool) ([]Task, error)
 	InboxTasks(ctx context.Context) ([]Task, error)
@@ -47,4 +49,10 @@ type Store interface {
 
 	GetSetting(ctx context.Context, key string) (string, error)
 	SetSetting(ctx context.Context, key, value string) error
+
+	CreateAttachment(ctx context.Context, attachment Attachment) error
+	GetAttachment(ctx context.Context, id string) (Attachment, error)
+	UpdateAttachment(ctx context.Context, attachment Attachment, op OutboxOp) error
+	TaskAttachments(ctx context.Context, taskID string, includeDeleted bool) ([]Attachment, error)
+	CountAttachmentsBySHA(ctx context.Context, sha256 string) (int, error)
 }

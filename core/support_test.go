@@ -12,16 +12,19 @@ import (
 )
 
 type fixture struct {
-	t      *testing.T
-	svc    *core.Service
-	store  *store.Store
-	dbPath string
-	now    time.Time
+	t              *testing.T
+	svc            *core.Service
+	store          *store.Store
+	dbPath         string
+	attachmentsDir string
+	now            time.Time
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "todo.db")
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "todo.db")
+	attachmentsDir := filepath.Join(dir, "attachments")
 	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -29,14 +32,16 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { _ = st.Close() })
 
 	f := &fixture{
-		t:      t,
-		store:  st,
-		dbPath: dbPath,
-		now:    time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC),
+		t:              t,
+		store:          st,
+		dbPath:         dbPath,
+		attachmentsDir: attachmentsDir,
+		now:            time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC),
 	}
 	svc, err := core.New(core.Deps{
-		Store: st,
-		Now:   func() time.Time { return f.now },
+		Store:          st,
+		Now:            func() time.Time { return f.now },
+		AttachmentsDir: attachmentsDir,
 	})
 	if err != nil {
 		t.Fatalf("new core service: %v", err)

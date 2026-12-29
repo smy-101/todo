@@ -49,6 +49,12 @@ type Service interface {
 	ProjectForTask(ctx context.Context, taskID string) (core.Project, bool, error)
 	MoveTask(ctx context.Context, id string, parent core.TaskParent) (core.Task, error)
 	ReorderTasks(ctx context.Context, parent core.TaskParent, orderedIDs []string) ([]core.Task, error)
+
+	Attachments(ctx context.Context, taskID string) ([]core.Attachment, error)
+	AddAttachment(ctx context.Context, taskID string, in core.NewAttachment) (core.Attachment, error)
+	UpdateAttachmentMode(ctx context.Context, id string, mode core.AttachmentMode) (core.Attachment, error)
+	AttachmentPath(ctx context.Context, id string) (string, error)
+	AttachmentThumbnail(ctx context.Context, id string, maxSide int) ([]byte, error)
 }
 
 const (
@@ -147,10 +153,24 @@ type App struct {
 	// lastDraggedTask names the Task a drag started in, so a drop target
 	// taking a Reorder row drag can move that Task to a Project.
 	lastDraggedTask string
+
+	host                AttachmentHost
+	attachments         *mui.Signal[[]core.Attachment]
+	thumbnails          map[string]*mui.Bitmap
+	linkNewAttachments  *mui.Signal[bool]
+	largePrompt         *mui.Signal[bool]
+	largePromptName     *mui.Signal[string]
+	pendingLarge        []pendingAttachment
+	attachmentNotice    *mui.Signal[bool]
+	attachmentNoticeTop *mui.Signal[string]
+	attachmentNoticeMsg *mui.Signal[string]
 }
 
 // NewApp builds the app over a core service and loads the Inbox and Projects.
-func NewApp(svc Service) (*App, error) {
+// An optional AttachmentHost wires the OS side of Attachments (file dialog,
+// clipboard image, default-app open); without one those actions report that
+// no host is configured, so existing callers and tests keep working.
+func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 	if svc == nil {
 		return nil, errors.New("ui: service is required")
 	}
@@ -167,8 +187,21 @@ func NewApp(svc Service) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ui: load settings: %w", err)
 	}
+	var host AttachmentHost
+	if len(hosts) > 0 {
+		host = hosts[0]
+	}
 	a := &App{
 		svc:                   svc,
+		host:                  host,
+		attachments:           mui.NewSignalFunc[[]core.Attachment](nil, attachmentsEqual),
+		thumbnails:            map[string]*mui.Bitmap{},
+		linkNewAttachments:    mui.NewSignal(false),
+		largePrompt:           mui.NewSignal(false),
+		largePromptName:       mui.NewSignal(""),
+		attachmentNotice:      mui.NewSignal(false),
+		attachmentNoticeTop:   mui.NewSignal(""),
+		attachmentNoticeMsg:   mui.NewSignal(""),
 		tasks:                 mui.NewSignalFunc(tasks, tasksEqual),
 		sections:              mui.NewSignalFunc[[]core.TaskSection](nil, sectionsEqual),
 		projects:              mui.NewSignalFunc(projects, projectsEqual),
@@ -224,6 +257,7 @@ func (a *App) View() {
 			Label("侧栏宽度").
 			Style(s.Width(s.Fill), s.Height(s.Fill))
 		a.completeProjectPrompt()
+		a.attachmentDialogs()
 	})
 }
 
@@ -231,6 +265,7 @@ func (a *App) installShortcuts() {
 	mui.Shortcut(0, mui.KeyEnter, a.startCreating)
 	mui.Shortcut(0, mui.KeySpace, a.completeSelected)
 	mui.Shortcut(0, mui.KeyDelete, a.deleteSelected)
+	mui.Shortcut(mui.Cmd, mui.KeyV, a.pasteImage)
 	mui.Shortcut(mui.Cmd, mui.KeyRight, func() { a.rescheduleSelected(1) })
 	mui.Shortcut(mui.Cmd, mui.KeyLeft, func() { a.rescheduleSelected(-1) })
 	for i, id := range viewIDs {
@@ -361,48 +396,57 @@ func (a *App) detailsPane() {
 		}
 		return nil
 	}, slices.Equal)
-	mui.Column().Style(detailsPaneStyle).Children(func() {
-		mui.Text("详情").Style(detailsTitleStyle)
-		mui.Show(func() bool { return a.selected.Get() != "" }, func() {
-			mui.For(selectedIDs, func(id string) string { return id }, func(id string) {
-				mui.Text(func() string {
-					if task, ok := a.taskByID(id); ok {
-						return task.Title
-					}
-					return ""
-				}).Style(s.FontWeight(s.Semibold), s.NoWrap(true))
-				mui.Row().Style(detailDatesStyle).Children(func() {
-					a.dateField(id, datePlanned, "计划日")
-					a.dateField(id, dateDeadline, "截止日")
+	mui.Column().
+		Style(detailsPaneStyle).
+		OnFileDrop(func(files []string) {
+			if id := a.selected.Peek(); id != "" {
+				a.addFilesToTask(id, files)
+			}
+		}).
+		Children(func() {
+			mui.Text("详情").Style(detailsTitleStyle)
+			mui.Show(func() bool { return a.selected.Get() != "" }, func() {
+				mui.For(selectedIDs, func(id string) string { return id }, func(id string) {
+					mui.Text(func() string {
+						if task, ok := a.taskByID(id); ok {
+							return task.Title
+						}
+						return ""
+					}).Style(s.FontWeight(s.Semibold), s.NoWrap(true))
+					mui.Row().Style(detailDatesStyle).Children(func() {
+						a.dateField(id, datePlanned, "计划日")
+						a.dateField(id, dateDeadline, "截止日")
+					})
+					mui.Row().Style(detailDatesStyle).Children(func() {
+						mui.Text("所属项目").Style(mutedStyle)
+						a.projectSelect()
+					})
+					a.repeatEditor()
+					mui.Text(func() string { return "重复：" + a.repeatDescription(id) }).Style(mutedStyle)
+					subDraft := mui.NewSignal("")
+					mui.TextInput(subDraft).
+						Placeholder("添加子任务…").
+						OnSubmit(func() { a.createSubtask(id, subDraft) }).
+						Label("添加子任务").
+						Style(s.Width(s.Fill))
+					a.attachmentsSection()
 				})
-				mui.Row().Style(detailDatesStyle).Children(func() {
-					mui.Text("所属项目").Style(mutedStyle)
-					a.projectSelect()
-				})
-				a.repeatEditor()
-				mui.Text(func() string { return "重复：" + a.repeatDescription(id) }).Style(mutedStyle)
-				subDraft := mui.NewSignal("")
-				mui.TextInput(subDraft).
-					Placeholder("添加子任务…").
-					OnSubmit(func() { a.createSubtask(id, subDraft) }).
-					Label("添加子任务").
-					Style(s.Width(s.Fill))
+				mui.Text("备注").Style(mutedStyle)
+				mui.TextArea(a.notes).
+					Label("备注").
+					Placeholder("添加备注…").
+					Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(120))
+			}, func() {
+				mui.Text("选择一个任务编辑备注").Style(mutedStyle)
 			})
-			mui.Text("备注").Style(mutedStyle)
-			mui.TextArea(a.notes).
-				Label("备注").
-				Placeholder("添加备注…").
-				Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(120))
-		}, func() {
-			mui.Text("选择一个任务编辑备注").Style(mutedStyle)
 		})
-	})
 }
 
 func (a *App) onSelectedChange(id, _ string) {
 	a.loadNotesFor(id, "")
 	a.loadTaskProject(id, "")
 	a.loadRepeatFor(id)
+	a.loadAttachments(id)
 }
 
 func (a *App) loadNotesFor(id, _ string) {
@@ -542,6 +586,7 @@ func (a *App) reload() {
 func (a *App) Reload() {
 	a.reload()
 	a.reloadProjects()
+	a.loadAttachments(a.selected.Peek())
 }
 
 func (a *App) loadView(id string) {

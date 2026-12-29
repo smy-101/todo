@@ -196,6 +196,9 @@ func (a *App) taskRow(item taskRowItem, r mui.ListRow) {
 		}).
 		OnDrop(func(drag taskDrag, _ mui.Point) {
 			a.moveTaskUnder(drag.ID, task.ID)
+		}).
+		OnFileDrop(func(files []string) {
+			a.addFilesToTask(task.ID, files)
 		})
 	mui.Row().Style(taskRowStyle).Children(func() {
 		mui.Box().Style(s.Width(float32(item.Depth)*18), s.NoShrink(true))

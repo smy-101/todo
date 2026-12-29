@@ -35,13 +35,14 @@ func main() {
 	}
 	defer st.Close()
 	svc, err := core.New(core.Deps{
-		Store: st,
-		Now:   time.Now,
+		Store:          st,
+		Now:            time.Now,
+		AttachmentsDir: filepath.Join(dir, "attachments"),
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
-	app, err := appui.NewApp(svc)
+	app, err := appui.NewApp(svc, platform.NewAttachmentHost())
 	if err != nil {
 		log.Fatal(err)
 	}

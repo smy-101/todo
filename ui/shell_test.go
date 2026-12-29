@@ -17,21 +17,26 @@ import (
 // harness wires the real core and SQLite store into the view, then drives it
 // through ui.NewTester: the same seam the window uses, without a window.
 type harness struct {
-	t      *testing.T
-	dbPath string
-	now    time.Time
-	store  *store.Store
-	svc    *core.Service
-	app    *appui.App
-	tt     *mui.Tester
+	t              *testing.T
+	dbPath         string
+	attachmentsDir string
+	now            time.Time
+	store          *store.Store
+	svc            *core.Service
+	app            *appui.App
+	host           *fakeAttachmentHost
+	tt             *mui.Tester
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	dir := t.TempDir()
 	h := &harness{
-		t:      t,
-		dbPath: filepath.Join(t.TempDir(), "todo.db"),
-		now:    time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC),
+		t:              t,
+		dbPath:         filepath.Join(dir, "todo.db"),
+		attachmentsDir: filepath.Join(dir, "attachments"),
+		now:            time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC),
+		host:           &fakeAttachmentHost{},
 	}
 	h.start()
 	t.Cleanup(h.close)
@@ -45,14 +50,15 @@ func (h *harness) start() {
 		h.t.Fatalf("open store: %v", err)
 	}
 	svc, err := core.New(core.Deps{
-		Store: st,
-		Now:   func() time.Time { return h.now },
+		Store:          st,
+		Now:            func() time.Time { return h.now },
+		AttachmentsDir: h.attachmentsDir,
 	})
 	if err != nil {
 		_ = st.Close()
 		h.t.Fatalf("new core service: %v", err)
 	}
-	app, err := appui.NewApp(svc)
+	app, err := appui.NewApp(svc, h.host)
 	if err != nil {
 		_ = st.Close()
 		h.t.Fatalf("new app: %v", err)
