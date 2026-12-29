@@ -27,6 +27,19 @@ type Service interface {
 	DeleteTask(ctx context.Context, id string) (core.Task, error)
 	Reschedule(ctx context.Context, id string, days int) (core.Task, error)
 	RescheduleOverdueToToday(ctx context.Context) ([]core.Task, error)
+
+	CreateProject(ctx context.Context, in core.NewProject) (core.Project, error)
+	UpdateProject(ctx context.Context, id string, patch core.ProjectPatch) (core.Project, error)
+	CompleteProject(ctx context.Context, id string) (core.Project, error)
+	ArchiveProject(ctx context.Context, id string) (core.Project, error)
+	DeleteProject(ctx context.Context, id string) (core.Project, error)
+	Projects(ctx context.Context) ([]core.Project, error)
+	ProjectTasks(ctx context.Context, projectID string) ([]core.Task, error)
+	ProjectCanComplete(ctx context.Context, projectID string) (bool, error)
+	ProjectDeadlineOverdue(project core.Project) bool
+	ProjectForTask(ctx context.Context, taskID string) (core.Project, bool, error)
+	MoveTask(ctx context.Context, id string, parent core.TaskParent) (core.Task, error)
+	ReorderTasks(ctx context.Context, parent core.TaskParent, orderedIDs []string) ([]core.Task, error)
 }
 
 const (
@@ -72,7 +85,7 @@ var (
 	mutedStyle        = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	listStyle         = s.Of(s.Grow(1), s.Height(0), s.MinHeight(120))
 	rowStyle          = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(6, 8), s.Radius(6))
-	taskRowStyle      = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))
+	taskRowStyle      = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6))
 	detailDatesStyle  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))
 	emptyStyle        = s.Of(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Padding(12))
 	draftRowStyle     = s.Of(
@@ -92,6 +105,7 @@ type App struct {
 	svc Service
 
 	tasks         *mui.Signal[[]core.Task]
+	projects      *mui.Signal[[]core.Project]
 	selected      *mui.Signal[string]
 	showCompleted *mui.Signal[bool]
 	detailsOpen   *mui.Signal[bool]
@@ -99,48 +113,80 @@ type App struct {
 	draft         *mui.Signal[string]
 	notes         *mui.Signal[string]
 	view          *mui.Signal[string]
-	list          *mui.ListElement[core.Task, string]
+	list          *mui.ListElement[taskRowItem, string]
 
 	sidebarWidth *mui.Signal[float32]
 	detailsWidth *mui.Signal[float32]
+
+	collapsed             *mui.Signal[[]string]
+	selectedProject       *mui.Signal[string]
+	creatingProject       *mui.Signal[bool]
+	projectDraft          *mui.Signal[string]
+	renamingProject       *mui.Signal[string]
+	renamingDraft         *mui.Signal[string]
+	completedProjectsOpen *mui.Signal[bool]
+	completePrompt        *mui.Signal[bool]
+	completePromptProject *mui.Signal[string]
+	completePromptTitle   *mui.Signal[string]
+
+	// lastDraggedTask names the Task a drag started in, so a drop target
+	// taking a Reorder row drag can move that Task to a Project.
+	lastDraggedTask string
 }
 
-// NewApp builds the app over a core service and loads the Inbox once.
+// NewApp builds the app over a core service and loads the Inbox and Projects.
 func NewApp(svc Service) (*App, error) {
 	if svc == nil {
 		return nil, errors.New("ui: service is required")
 	}
-	tasks, err := svc.InboxWithCompleted(context.Background())
+	ctx := context.Background()
+	tasks, err := svc.InboxWithCompleted(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("ui: load inbox: %w", err)
 	}
+	projects, err := svc.Projects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ui: load projects: %w", err)
+	}
 	a := &App{
-		svc:           svc,
-		tasks:         mui.NewSignalFunc(tasks, tasksEqual),
-		selected:      mui.NewSignal(""),
-		showCompleted: mui.NewSignal(true),
-		detailsOpen:   mui.NewSignal(true),
-		creating:      mui.NewSignal(false),
-		draft:         mui.NewSignal(""),
-		notes:         mui.NewSignal(""),
-		view:          mui.NewSignal(viewInbox),
-		sidebarWidth:  mui.NewSignal[float32](200),
-		detailsWidth:  mui.NewSignal[float32](300),
+		svc:                   svc,
+		tasks:                 mui.NewSignalFunc(tasks, tasksEqual),
+		projects:              mui.NewSignalFunc(projects, projectsEqual),
+		selected:              mui.NewSignal(""),
+		showCompleted:         mui.NewSignal(true),
+		detailsOpen:           mui.NewSignal(true),
+		creating:              mui.NewSignal(false),
+		draft:                 mui.NewSignal(""),
+		notes:                 mui.NewSignal(""),
+		view:                  mui.NewSignal(viewInbox),
+		sidebarWidth:          mui.NewSignal[float32](200),
+		detailsWidth:          mui.NewSignal[float32](300),
+		collapsed:             mui.NewSignalFunc([]string{}, slices.Equal),
+		selectedProject:       mui.NewSignal(""),
+		creatingProject:       mui.NewSignal(false),
+		projectDraft:          mui.NewSignal(""),
+		renamingProject:       mui.NewSignal(""),
+		renamingDraft:         mui.NewSignal(""),
+		completedProjectsOpen: mui.NewSignal(false),
+		completePrompt:        mui.NewSignal(false),
+		completePromptProject: mui.NewSignal(""),
+		completePromptTitle:   mui.NewSignal(""),
 	}
 	return a, nil
 }
 
 // View is the window's view: the three-pane shell.
 func (a *App) View() {
-	shown := mui.NewMemoFunc(a.visibleTasks, tasksEqual)
+	rows := mui.NewMemoFunc(a.visibleRows, rowItemsEqual)
 	a.installShortcuts()
-	mui.Watch(a.selected.Get, a.loadNotesFor)
+	mui.Watch(a.selected.Get, a.onSelectedChange)
 	mui.Watch(a.notes.Get, func(text, _ string) { a.persistNotes(text) })
+	mui.Watch(a.selectedProject.Get, func(projectID, _ string) { a.persistSelectedProject(projectID) })
 	mui.Watch(a.view.Get, func(id, _ string) { a.loadView(id) })
 
 	mui.Column().Style(pageStyle).Children(func() {
 		mui.Split(a.sidebarWidth, a.sidebarPane, func() {
-			mui.Split(a.detailsWidth, func() { a.listPane(shown) }, a.detailsPane).
+			mui.Split(a.detailsWidth, func() { a.listPane(rows) }, a.detailsPane).
 				Second().
 				Collapsed(func() bool { return !a.detailsOpen.Get() }).
 				Limits(mui.SplitLimits{FirstMin: 360, SecondMin: 240}).
@@ -150,6 +196,7 @@ func (a *App) View() {
 			Limits(mui.SplitLimits{FirstMin: 160, FirstMax: 280}).
 			Label("侧栏宽度").
 			Style(s.Width(s.Fill), s.Height(s.Fill))
+		a.completeProjectPrompt()
 	})
 }
 
@@ -185,18 +232,32 @@ func (a *App) sidebarPane() {
 			mui.SidebarItem(viewAnytime, nil, "随时").Disabled(true)
 			mui.SidebarItem(viewCompleted, nil, "已完成").Disabled(true)
 		})
-		// Reserved for the Goal and Project lists of later tickets.
+		// Reserved for the Goal list of a later ticket.
 		mui.SidebarSection("目标", nil, func() {})
-		mui.SidebarSection("项目", nil, func() {})
+		mui.SidebarSectionWith("项目", nil, mui.SidebarSectionOptions{
+			Action: &mui.SidebarAction{
+				Label:   "新建项目",
+				OnClick: a.startCreatingProject,
+			},
+		}, a.projectSection)
 	}).Label("侧栏").Style(s.Width(s.Fill), s.Height(s.Fill))
 }
 
-func (a *App) listPane(shown *mui.Memo[[]core.Task]) {
+func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 	mui.Column().Style(listPaneStyle).Children(func() {
 		mui.Row().Style(headerRowStyle).Children(func() {
 			mui.Text(func() string { return a.viewHeading() }).Style(headingStyle)
 			mui.Show(func() bool { return a.view.Get() == viewToday }, func() {
 				mui.Button("把逾期的改到今天").OnClick(a.rescheduleOverdueToToday)
+			})
+			currentProject := mui.NewMemoFunc(func() []string {
+				if id, ok := projectIDFromView(a.view.Get()); ok {
+					return []string{id}
+				}
+				return nil
+			}, slices.Equal)
+			mui.For(currentProject, func(id string) string { return id }, func(id string) {
+				a.projectDeadlineField(id)
 			})
 			mui.Spacer()
 			mui.Checkbox(a.showCompleted, "显示已完成")
@@ -207,11 +268,12 @@ func (a *App) listPane(shown *mui.Memo[[]core.Task]) {
 				return "显示详情"
 			}).OnClick(func() { a.detailsOpen.Set(!a.detailsOpen.Peek()) })
 		})
-		list := mui.List(shown, func(task core.Task) string { return task.ID }, a.taskRow).
+		list := mui.List(rows, func(item taskRowItem) string { return item.Task.ID }, a.taskRow).
 			Select(a.selected).
-			RowLabel(func(task core.Task) string { return task.Title }).
+			RowLabel(func(item taskRowItem) string { return item.Task.Title }).
 			RowStyle(rowStyle).
-			OnActivate(func(core.Task) { a.list.EditChosen() }).
+			OnActivate(func(taskRowItem) { a.list.EditChosen() }).
+			Reorder(a.reorderRows).
 			Label("任务列表").
 			Style(listStyle)
 		list.Children(func() {
@@ -241,35 +303,6 @@ func (a *App) listPane(shown *mui.Memo[[]core.Task]) {
 	})
 }
 
-func (a *App) taskRow(task core.Task, _ mui.ListRow) {
-	done := task.CompletedAt != nil
-	overdue := a.svc.TaskOverdue(task)
-	title := mui.NewSignal(task.Title)
-	mui.Watch(title.Get, func(value, _ string) {
-		if value == task.Title {
-			return
-		}
-		if err := a.rename(task.ID, value); err != nil {
-			title.Set(task.Title)
-		}
-	})
-	mui.Row().Style(taskRowStyle).Children(func() {
-		mui.EditableText(title).
-			Style(s.Grow(1), s.MinWidth(0),
-				s.When(done,
-					s.Strikethrough(true),
-					s.TextColor(s.Palette.TextMuted),
-				),
-				s.When(overdue, s.TextColor(s.Palette.Danger)),
-			)
-		if overdue {
-			mui.Text("逾期").Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.NoShrink(true))
-		}
-		a.dateField(task.ID, datePlanned, dateFieldLabel(datePlanned, task))
-		a.dateField(task.ID, dateDeadline, dateFieldLabel(dateDeadline, task))
-	})
-}
-
 func (a *App) detailsPane() {
 	selectedIDs := mui.NewMemoFunc(func() []string {
 		if id := a.selected.Get(); id != "" {
@@ -291,6 +324,16 @@ func (a *App) detailsPane() {
 					a.dateField(id, datePlanned, "计划日")
 					a.dateField(id, dateDeadline, "截止日")
 				})
+				mui.Row().Style(detailDatesStyle).Children(func() {
+					mui.Text("所属项目").Style(mutedStyle)
+					a.projectSelect()
+				})
+				subDraft := mui.NewSignal("")
+				mui.TextInput(subDraft).
+					Placeholder("添加子任务…").
+					OnSubmit(func() { a.createSubtask(id, subDraft) }).
+					Label("添加子任务").
+					Style(s.Width(s.Fill))
 			})
 			mui.Text("备注").Style(mutedStyle)
 			mui.TextArea(a.notes).
@@ -303,41 +346,9 @@ func (a *App) detailsPane() {
 	})
 }
 
-func (a *App) visibleTasks() []core.Task {
-	all := a.tasks.Get()
-	if a.showCompleted.Get() {
-		return all
-	}
-	visible := make([]core.Task, 0, len(all))
-	for _, task := range all {
-		if task.CompletedAt == nil {
-			visible = append(visible, task)
-		}
-	}
-	return visible
-}
-
-func (a *App) startCreating() {
-	a.draft.Set("")
-	a.creating.Set(true)
-}
-
-func (a *App) commitDraft() {
-	if !a.creating.Peek() {
-		return
-	}
-	text := a.draft.Peek()
-	a.creating.Set(false)
-	a.draft.Set("")
-	task, err := a.svc.CreateTask(context.Background(), core.NewTask{Title: text})
-	if err != nil {
-		if !errors.Is(err, core.ErrEmptyTitle) {
-			log.Printf("ui: create task: %v", err)
-		}
-		return
-	}
-	a.reload()
-	a.selected.Set(task.ID)
+func (a *App) onSelectedChange(id, _ string) {
+	a.loadNotesFor(id, "")
+	a.loadTaskProject(id, "")
 }
 
 func (a *App) loadNotesFor(id, _ string) {
@@ -382,6 +393,59 @@ func (a *App) rename(id, title string) error {
 	return nil
 }
 
+func (a *App) startCreating() {
+	a.draft.Set("")
+	a.creating.Set(true)
+}
+
+func (a *App) commitDraft() {
+	if !a.creating.Peek() {
+		return
+	}
+	text := a.draft.Peek()
+	a.creating.Set(false)
+	a.draft.Set("")
+	parent := core.TaskParent{}
+	if projectID, ok := projectIDFromView(a.view.Peek()); ok {
+		parent = core.TaskParent{Type: core.ParentProject, ID: projectID}
+	}
+	task, err := a.svc.CreateTask(context.Background(), core.NewTask{
+		Title:      text,
+		ParentType: parent.Type,
+		ParentID:   parent.ID,
+	})
+	if err != nil {
+		if !errors.Is(err, core.ErrEmptyTitle) {
+			log.Printf("ui: create task: %v", err)
+		}
+		return
+	}
+	a.reload()
+	a.selected.Set(task.ID)
+}
+
+func (a *App) createSubtask(parentID string, draft *mui.Signal[string]) {
+	text := draft.Peek()
+	draft.Set("")
+	if text == "" {
+		return
+	}
+	task, err := a.svc.CreateTask(context.Background(), core.NewTask{
+		Title:      text,
+		ParentType: core.ParentTask,
+		ParentID:   parentID,
+	})
+	if err != nil {
+		if !errors.Is(err, core.ErrEmptyTitle) {
+			log.Printf("ui: create subtask: %v", err)
+		}
+		return
+	}
+	a.expandTask(parentID)
+	a.reload()
+	a.selected.Set(task.ID)
+}
+
 func (a *App) completeSelected() {
 	id := a.selected.Peek()
 	if id == "" {
@@ -397,6 +461,7 @@ func (a *App) completeSelected() {
 		return
 	}
 	a.replaceTask(updated)
+	a.askCompleteProject(updated.ID)
 }
 
 func (a *App) deleteSelected() {
@@ -431,22 +496,42 @@ func (a *App) loadView(id string) {
 }
 
 func (a *App) tasksForView(id string) ([]core.Task, error) {
-	if id == viewToday {
-		return a.svc.Today(context.Background())
+	ctx := context.Background()
+	switch id {
+	case viewToday:
+		return a.svc.Today(ctx)
+	case viewInbox:
+		return a.svc.InboxWithCompleted(ctx)
 	}
-	return a.svc.InboxWithCompleted(context.Background())
+	if projectID, ok := projectIDFromView(id); ok {
+		return a.svc.ProjectTasks(ctx, projectID)
+	}
+	return a.svc.InboxWithCompleted(ctx)
 }
 
 func (a *App) viewHeading() string {
-	if a.view.Get() == viewToday {
+	view := a.view.Get()
+	if view == viewToday {
 		return "今天"
+	}
+	if projectID, ok := projectIDFromView(view); ok {
+		for _, project := range a.projects.Get() {
+			if project.ID == projectID {
+				return project.Title
+			}
+		}
+		return "项目"
 	}
 	return "收件箱"
 }
 
 func (a *App) emptyListText() string {
-	if a.view.Get() == viewToday {
+	view := a.view.Get()
+	if view == viewToday {
 		return "今天没有要做的任务，按 Enter 新建任务"
+	}
+	if _, ok := projectIDFromView(view); ok {
+		return "这个项目还没有任务，按 Enter 新建任务"
 	}
 	return "收件箱是空的，按 Enter 新建任务"
 }

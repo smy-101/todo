@@ -1,6 +1,9 @@
 package core
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // OutboxOp names the kind of write recorded in the outbox. v1 only writes to
 // the outbox; the sync engine will read it later.
@@ -20,15 +23,25 @@ const (
 type Store interface {
 	DeviceID() string
 
-	NextTaskSortOrder(ctx context.Context) (int, error)
+	NextTaskSortOrder(ctx context.Context, parentType, parentID string) (int, error)
 	CreateTask(ctx context.Context, task Task) error
 	GetTask(ctx context.Context, id string) (Task, error)
 	UpdateTask(ctx context.Context, task Task, op OutboxOp) error
 	PurgeTask(ctx context.Context, task Task) error
+	ChildrenTasks(ctx context.Context, parentType, parentID string, includeDeleted bool) ([]Task, error)
+	ProjectTasks(ctx context.Context, projectID string, includeDeleted bool) ([]Task, error)
 	InboxTasks(ctx context.Context) ([]Task, error)
 	InboxAllTasks(ctx context.Context) ([]Task, error)
 	TodayTasks(ctx context.Context, today string) ([]Task, error)
 	UnfinishedTasks(ctx context.Context) ([]Task, error)
 	CompletedTasks(ctx context.Context) ([]Task, error)
 	TrashTasks(ctx context.Context) ([]Task, error)
+
+	CreateProject(ctx context.Context, project Project) error
+	GetProject(ctx context.Context, id string) (Project, error)
+	UpdateProject(ctx context.Context, project Project, op OutboxOp) error
+	DeleteProjectCascade(ctx context.Context, project Project, tasks []Task) error
+	RestoreProjectCascade(ctx context.Context, project Project, tasks []Task, cascadeDeletedAt time.Time) error
+	Projects(ctx context.Context, includeArchived bool) ([]Project, error)
+	TrashProjects(ctx context.Context) ([]Project, error)
 }

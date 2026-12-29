@@ -59,10 +59,25 @@ func equalTimePtr(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
+// Parent types a Task can have. A Task with no parent has an empty type.
+const (
+	ParentProject = "project"
+	ParentTask    = "task"
+)
+
+// TaskParent names the container a Task belongs to: a Project, another Task
+// as its Subtask, or the zero value for no parent.
+type TaskParent struct {
+	Type string
+	ID   string
+}
+
 // NewTask is the input for creating a Task.
 type NewTask struct {
-	Title string
-	Notes string
+	Title      string
+	Notes      string
+	ParentType string
+	ParentID   string
 }
 
 // TaskPatch describes the fields of a Task to change. Nil fields stay as they
@@ -82,7 +97,11 @@ func (s *Service) CreateTask(ctx context.Context, in NewTask) (Task, error) {
 	if title == "" {
 		return Task{}, fmt.Errorf("core: create task: %w", ErrEmptyTitle)
 	}
-	sortOrder, err := s.store.NextTaskSortOrder(ctx)
+	parent, err := s.resolveParent(ctx, TaskParent{Type: in.ParentType, ID: in.ParentID})
+	if err != nil {
+		return Task{}, fmt.Errorf("core: create task: %w", err)
+	}
+	sortOrder, err := s.store.NextTaskSortOrder(ctx, parent.Type, parent.ID)
 	if err != nil {
 		return Task{}, err
 	}
@@ -91,6 +110,8 @@ func (s *Service) CreateTask(ctx context.Context, in NewTask) (Task, error) {
 		ID:                uuid.New(),
 		Title:             title,
 		Notes:             in.Notes,
+		ParentType:        parent.Type,
+		ParentID:          parent.ID,
 		SortOrder:         sortOrder,
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -171,6 +192,149 @@ func (s *Service) CompleteTask(ctx context.Context, id string) (Task, error) {
 		task.CompletedAt = &now
 		return true
 	})
+}
+
+// resolveParent validates that parent names an existing, live container, or
+// no container at all.
+func (s *Service) resolveParent(ctx context.Context, parent TaskParent) (TaskParent, error) {
+	if parent.Type == "" && parent.ID == "" {
+		return TaskParent{}, nil
+	}
+	if parent.Type == "" || parent.ID == "" {
+		return TaskParent{}, fmt.Errorf("%w: %q has id %q", ErrInvalidParent, parent.Type, parent.ID)
+	}
+	switch parent.Type {
+	case ParentProject:
+		project, err := s.store.GetProject(ctx, parent.ID)
+		if err != nil {
+			return TaskParent{}, fmt.Errorf("%w: project %s: %w", ErrInvalidParent, parent.ID, err)
+		}
+		if project.Deleted {
+			return TaskParent{}, fmt.Errorf("%w: project %s is deleted", ErrInvalidParent, parent.ID)
+		}
+	case ParentTask:
+		task, err := s.store.GetTask(ctx, parent.ID)
+		if err != nil {
+			return TaskParent{}, fmt.Errorf("%w: task %s: %w", ErrInvalidParent, parent.ID, err)
+		}
+		if task.Deleted {
+			return TaskParent{}, fmt.Errorf("%w: task %s is deleted", ErrInvalidParent, parent.ID)
+		}
+	default:
+		return TaskParent{}, fmt.Errorf("%w: unknown parent type %q", ErrInvalidParent, parent.Type)
+	}
+	return parent, nil
+}
+
+// MoveTask changes a Task's parent, giving it the last place in Order among
+// its new siblings. Moving a Task under a Project takes it out of Inbox;
+// moving a top-level Task out of a Project returns it there when it has no
+// Planned Date. A Task cannot move under itself or one of its descendants.
+func (s *Service) MoveTask(ctx context.Context, id string, parent TaskParent) (Task, error) {
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: move task: %w", err)
+	}
+	target, err := s.resolveParent(ctx, parent)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: move task: %w", err)
+	}
+	if task.ParentType == target.Type && task.ParentID == target.ID {
+		return task, nil
+	}
+	if target.Type == ParentTask {
+		if err := s.checkNotSelfOrDescendant(ctx, task.ID, target.ID); err != nil {
+			return Task{}, fmt.Errorf("core: move task: %w", err)
+		}
+	}
+	sortOrder, err := s.store.NextTaskSortOrder(ctx, target.Type, target.ID)
+	if err != nil {
+		return Task{}, err
+	}
+	now := s.nowUTC()
+	task.ParentType = target.Type
+	task.ParentID = target.ID
+	task.SortOrder = sortOrder
+	task.UpdatedAt = now
+	task.UpdatedByDeviceID = s.deviceID
+	if err := s.store.UpdateTask(ctx, task, OpUpdate); err != nil {
+		return Task{}, fmt.Errorf("core: move task: %w", err)
+	}
+	return task, nil
+}
+
+// checkNotSelfOrDescendant refuses moving taskID under parentID when parentID
+// is taskID itself or one of its descendants.
+func (s *Service) checkNotSelfOrDescendant(ctx context.Context, taskID, parentID string) error {
+	seen := map[string]bool{}
+	for current := parentID; current != ""; {
+		if current == taskID {
+			return ErrCycle
+		}
+		if seen[current] {
+			return ErrCycle
+		}
+		seen[current] = true
+		task, err := s.store.GetTask(ctx, current)
+		if err != nil {
+			return fmt.Errorf("%w: task %s: %w", ErrInvalidParent, current, err)
+		}
+		if task.ParentType != ParentTask || task.ParentID == "" {
+			return nil
+		}
+		current = task.ParentID
+	}
+	return nil
+}
+
+// ReorderTasks writes the Order of the siblings under parent. orderedIDs
+// names siblings in their new order; they must all be live children of
+// parent and appear once. Any sibling not named keeps its relative order
+// after them. Tasks whose Order did not change are left untouched.
+func (s *Service) ReorderTasks(ctx context.Context, parent TaskParent, orderedIDs []string) ([]Task, error) {
+	resolved, err := s.resolveParent(ctx, parent)
+	if err != nil {
+		return nil, fmt.Errorf("core: reorder tasks: %w", err)
+	}
+	siblings, err := s.store.ChildrenTasks(ctx, resolved.Type, resolved.ID, false)
+	if err != nil {
+		return nil, fmt.Errorf("core: reorder tasks: %w", err)
+	}
+	byID := make(map[string]Task, len(siblings))
+	for _, task := range siblings {
+		byID[task.ID] = task
+	}
+	seen := make(map[string]bool, len(orderedIDs))
+	final := make([]Task, 0, len(siblings))
+	for _, id := range orderedIDs {
+		task, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("core: reorder tasks: task %s is not a sibling: %w", id, ErrInvalidOrder)
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("core: reorder tasks: task %s named twice: %w", id, ErrInvalidOrder)
+		}
+		seen[id] = true
+		final = append(final, task)
+	}
+	for _, task := range siblings {
+		if !seen[task.ID] {
+			final = append(final, task)
+		}
+	}
+	now := s.nowUTC()
+	for i := range final {
+		if final[i].SortOrder == i {
+			continue
+		}
+		final[i].SortOrder = i
+		final[i].UpdatedAt = now
+		final[i].UpdatedByDeviceID = s.deviceID
+		if err := s.store.UpdateTask(ctx, final[i], OpUpdate); err != nil {
+			return nil, fmt.Errorf("core: reorder task %s: %w", final[i].ID, err)
+		}
+	}
+	return final, nil
 }
 
 // InboxWithCompleted lists uncategorised, dateless Tasks in Order, completed

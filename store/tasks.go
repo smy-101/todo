@@ -15,19 +15,69 @@ const taskColumns = `id, title, notes, parent_type, parent_id, planned_date, dea
 	sort_order, completed_at, rollover_count, repeat_rule, series_id,
 	created_at, updated_at, updated_by_device_id, deleted, deleted_at`
 
-// NextTaskSortOrder returns the Order value that appends a new top-level
-// Task after every sibling, including trashed ones so that restoring a Task
-// can never collide with a newer Task's Order.
-func (s *Store) NextTaskSortOrder(ctx context.Context) (int, error) {
+// NextTaskSortOrder returns the Order value that appends a new Task after
+// every sibling under the same parent, including trashed ones so that
+// restoring a Task can never collide with a newer Task's Order.
+func (s *Store) NextTaskSortOrder(ctx context.Context, parentType, parentID string) (int, error) {
 	var next int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(sort_order), -1) + 1 FROM task
-		 WHERE parent_type IS NULL AND parent_id IS NULL`,
-	).Scan(&next)
-	if err != nil {
+	query := `SELECT COALESCE(MAX(sort_order), -1) + 1 FROM task
+		 WHERE parent_type IS NULL AND parent_id IS NULL`
+	args := []any{}
+	if parentType != "" {
+		query = `SELECT COALESCE(MAX(sort_order), -1) + 1 FROM task
+		 WHERE parent_type = ? AND parent_id = ?`
+		args = []any{parentType, parentID}
+	}
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&next); err != nil {
 		return 0, fmt.Errorf("store: next task sort order: %w", err)
 	}
 	return next, nil
+}
+
+// ChildrenTasks returns Tasks directly under one parent in Order. The zero
+// parent selects top-level Tasks. Deleted Tasks are left out unless
+// includeDeleted asks for them.
+func (s *Store) ChildrenTasks(ctx context.Context, parentType, parentID string, includeDeleted bool) ([]core.Task, error) {
+	query := `SELECT ` + taskColumns + ` FROM task WHERE `
+	var args []any
+	if parentType == "" {
+		query += `parent_type IS NULL AND parent_id IS NULL`
+	} else {
+		query += `parent_type = ? AND parent_id = ?`
+		args = append(args, parentType, parentID)
+	}
+	if !includeDeleted {
+		query += ` AND deleted = 0`
+	}
+	query += ` ORDER BY sort_order, created_at, id`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: query children: %w", err)
+	}
+	defer rows.Close()
+	return scanTasks(rows)
+}
+
+// ProjectTasks returns every Task in a Project's tree, directly under it or
+// nested as Subtasks. Siblings come in Order. Deleted Tasks are left out
+// unless includeDeleted asks for them.
+func (s *Store) ProjectTasks(ctx context.Context, projectID string, includeDeleted bool) ([]core.Task, error) {
+	query := `WITH RECURSIVE tree(id) AS (
+		  SELECT id FROM task WHERE parent_type = 'project' AND parent_id = ?
+		  UNION ALL
+		  SELECT t.id FROM task t JOIN tree ON t.parent_type = 'task' AND t.parent_id = tree.id
+		)
+		SELECT ` + taskColumns + ` FROM task WHERE id IN (SELECT id FROM tree)`
+	if !includeDeleted {
+		query += ` AND deleted = 0`
+	}
+	query += ` ORDER BY parent_type, parent_id, sort_order, created_at, id`
+	rows, err := s.db.QueryContext(ctx, query, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("store: query project tasks: %w", err)
+	}
+	defer rows.Close()
+	return scanTasks(rows)
 }
 
 // CreateTask inserts a Task row and records the write in the outbox.
