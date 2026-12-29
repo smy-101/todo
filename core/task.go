@@ -105,6 +105,17 @@ func (s *Service) CompleteTask(ctx context.Context, id string) (Task, error) {
 	})
 }
 
+// InboxWithCompleted lists uncategorised, dateless Tasks in Order, completed
+// ones included, so the Inbox list can keep a completed row in place while
+// the user hides or shows completed rows.
+func (s *Service) InboxWithCompleted(ctx context.Context) ([]Task, error) {
+	tasks, err := s.store.InboxAllTasks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list inbox with completed: %w", err)
+	}
+	return tasks, nil
+}
+
 // Completed lists completed Tasks, most recently completed first.
 func (s *Service) Completed(ctx context.Context) ([]Task, error) {
 	tasks, err := s.store.CompletedTasks(ctx)

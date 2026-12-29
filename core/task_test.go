@@ -386,3 +386,38 @@ func TestRestoringLiveTaskIsANoOp(t *testing.T) {
 		t.Errorf("inbox has %d tasks after restoring a live task, want 1", len(inbox))
 	}
 }
+
+func TestInboxWithCompletedKeepsCompletedTasksInPlace(t *testing.T) {
+	f := newFixture(t)
+	first := f.createTask("未完成")
+	second := f.createTask("已完成")
+	third := f.createTask("已删除")
+	if _, err := f.svc.CompleteTask(t.Context(), second.ID); err != nil {
+		t.Fatalf("complete task: %v", err)
+	}
+	if _, err := f.svc.DeleteTask(t.Context(), third.ID); err != nil {
+		t.Fatalf("delete task: %v", err)
+	}
+
+	inbox, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	if got, want := taskIDs(inbox), []string{first.ID}; !slices.Equal(got, want) {
+		t.Errorf("inbox ids = %v, want only the unfinished %v", got, want)
+	}
+
+	all, err := f.svc.InboxWithCompleted(t.Context())
+	if err != nil {
+		t.Fatalf("inbox with completed: %v", err)
+	}
+	if got, want := taskIDs(all), []string{first.ID, second.ID}; !slices.Equal(got, want) {
+		t.Fatalf("inbox with completed ids = %v, want %v", got, want)
+	}
+	if all[0].CompletedAt != nil {
+		t.Errorf("first task completed_at = %v, want nil", all[0].CompletedAt)
+	}
+	if all[1].CompletedAt == nil {
+		t.Errorf("second task completed_at = nil, want the completion time")
+	}
+}

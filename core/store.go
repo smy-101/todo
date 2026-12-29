@@ -26,6 +26,7 @@ type Store interface {
 	UpdateTask(ctx context.Context, task Task, op OutboxOp) error
 	PurgeTask(ctx context.Context, task Task) error
 	InboxTasks(ctx context.Context) ([]Task, error)
+	InboxAllTasks(ctx context.Context) ([]Task, error)
 	CompletedTasks(ctx context.Context) ([]Task, error)
 	TrashTasks(ctx context.Context) ([]Task, error)
 }

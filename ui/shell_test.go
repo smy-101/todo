@@ -1,0 +1,345 @@
+package ui_test
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	mui "github.com/egoist/mygo/ui"
+
+	"todo/core"
+	"todo/store"
+	appui "todo/ui"
+)
+
+// harness wires the real core and SQLite store into the view, then drives it
+// through ui.NewTester: the same seam the window uses, without a window.
+type harness struct {
+	t      *testing.T
+	dbPath string
+	now    time.Time
+	store  *store.Store
+	svc    *core.Service
+	app    *appui.App
+	tt     *mui.Tester
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	h := &harness{
+		t:      t,
+		dbPath: filepath.Join(t.TempDir(), "todo.db"),
+		now:    time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC),
+	}
+	h.start()
+	t.Cleanup(h.close)
+	return h
+}
+
+func (h *harness) start() {
+	h.t.Helper()
+	st, err := store.Open(h.dbPath)
+	if err != nil {
+		h.t.Fatalf("open store: %v", err)
+	}
+	svc, err := core.New(core.Deps{
+		Store: st,
+		Now:   func() time.Time { return h.now },
+	})
+	if err != nil {
+		_ = st.Close()
+		h.t.Fatalf("new core service: %v", err)
+	}
+	app, err := appui.NewApp(svc)
+	if err != nil {
+		_ = st.Close()
+		h.t.Fatalf("new app: %v", err)
+	}
+	h.store, h.svc, h.app = st, svc, app
+	h.tt = mui.NewTester(app.View, 1100, 720)
+}
+
+func (h *harness) close() {
+	if h.tt != nil {
+		h.tt.Close()
+		h.tt = nil
+	}
+	if h.store != nil {
+		_ = h.store.Close()
+		h.store = nil
+	}
+}
+
+// restart simulates closing and reopening the app on the same data file.
+func (h *harness) restart() {
+	h.t.Helper()
+	h.close()
+	h.start()
+}
+
+// addTask creates a Task through core and restarts the view on the same data,
+// as reopening the app would after an earlier run.
+func (h *harness) addTask(title string) core.Task {
+	h.t.Helper()
+	task, err := h.svc.CreateTask(context.Background(), core.NewTask{Title: title})
+	if err != nil {
+		h.t.Fatalf("create task %q: %v", title, err)
+	}
+	h.restart()
+	return task
+}
+
+func (h *harness) inbox() []core.Task {
+	h.t.Helper()
+	tasks, err := h.svc.Inbox(context.Background())
+	if err != nil {
+		h.t.Fatalf("inbox: %v", err)
+	}
+	return tasks
+}
+
+func (h *harness) completed() []core.Task {
+	h.t.Helper()
+	tasks, err := h.svc.Completed(context.Background())
+	if err != nil {
+		h.t.Fatalf("completed: %v", err)
+	}
+	return tasks
+}
+
+func (h *harness) trash() []core.Task {
+	h.t.Helper()
+	tasks, err := h.svc.Trash(context.Background())
+	if err != nil {
+		h.t.Fatalf("trash: %v", err)
+	}
+	return tasks
+}
+
+func titles(tasks []core.Task) []string {
+	out := make([]string, len(tasks))
+	for i, task := range tasks {
+		out[i] = task.Title
+	}
+	return out
+}
+
+func TestShellStartsWithThreeColumnsAndEmptyInbox(t *testing.T) {
+	h := newHarness(t)
+
+	if !h.tt.HasText("收件箱是空的") {
+		t.Errorf("texts %q, want the empty Inbox state", h.tt.Texts())
+	}
+	for _, label := range []string{"收件箱", "今天", "本周", "本月", "随时", "已完成", "目标", "项目"} {
+		if !h.tt.HasText(label) {
+			t.Errorf("sidebar or details is missing %q; texts %q", label, h.tt.Texts())
+		}
+	}
+	sidebar, ok := h.tt.Find("侧栏")
+	if !ok {
+		t.Fatal("sidebar not shown")
+	}
+	list, ok := h.tt.Find("任务列表")
+	if !ok {
+		t.Fatal("task list not shown")
+	}
+	details, ok := h.tt.Find("详情")
+	if !ok {
+		t.Fatal("details panel not shown")
+	}
+	if sidebar.X+sidebar.W > list.X+1 {
+		t.Errorf("sidebar %v overlaps the list %v", sidebar, list)
+	}
+	if list.X+list.W > details.X+1 {
+		t.Errorf("list %v overlaps the details panel %v", list, details)
+	}
+	if u := h.tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once, outside any binding, at %v", u)
+	}
+}
+
+func TestEnterCreatesTaskInlineAndPersists(t *testing.T) {
+	h := newHarness(t)
+
+	h.tt.Key(0, mui.KeyEnter)
+	if !h.tt.Focused("新任务标题") {
+		t.Fatalf("Enter did not open a focused inline title; texts %q", h.tt.Texts())
+	}
+	h.tt.Type("买牛奶")
+	h.tt.Key(0, mui.KeyEnter)
+	if !h.tt.HasText("买牛奶") {
+		t.Fatalf("texts %q, want the new task title", h.tt.Texts())
+	}
+	if got, want := titles(h.inbox()), []string{"买牛奶"}; !slices.Equal(got, want) {
+		t.Fatalf("inbox titles = %v, want %v", got, want)
+	}
+
+	// Losing focus also keeps the title, without pressing Enter.
+	h.tt.Key(0, mui.KeyEnter)
+	if !h.tt.Focused("新任务标题") {
+		t.Fatal("second Enter did not open the inline title")
+	}
+	h.tt.Type("写周报")
+	if err := h.tt.Click("显示已完成"); err != nil {
+		t.Fatalf("click away: %v", err)
+	}
+	if got, want := titles(h.inbox()), []string{"买牛奶", "写周报"}; !slices.Equal(got, want) {
+		t.Fatalf("inbox titles after blur = %v, want %v", got, want)
+	}
+	if u := h.tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once, outside any binding, at %v", u)
+	}
+
+	h.restart()
+	for _, title := range []string{"买牛奶", "写周报"} {
+		if !h.tt.HasText(title) {
+			t.Errorf("after restart texts %q, want %q", h.tt.Texts(), title)
+		}
+	}
+}
+
+func TestDoubleClickTitleEditsInPlaceAndPersists(t *testing.T) {
+	h := newHarness(t)
+	h.addTask("买牛奶")
+
+	rect, ok := h.tt.Find("买牛奶")
+	if !ok {
+		t.Fatalf("task row not shown; texts %q", h.tt.Texts())
+	}
+	h.tt.ClickCount(rect.Center(), 2)
+	h.tt.Key(mui.Cmd, mui.KeyA)
+	h.tt.Type("买豆浆")
+	h.tt.Key(0, mui.KeyEnter)
+
+	if !h.tt.HasText("买豆浆") || h.tt.HasText("买牛奶") {
+		t.Fatalf("after inline edit texts %q, want only 买豆浆", h.tt.Texts())
+	}
+	if got, want := titles(h.inbox()), []string{"买豆浆"}; !slices.Equal(got, want) {
+		t.Fatalf("inbox titles = %v, want %v", got, want)
+	}
+	if u := h.tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once, outside any binding, at %v", u)
+	}
+
+	h.restart()
+	if !h.tt.HasText("买豆浆") {
+		t.Errorf("after restart texts %q, want the edited title", h.tt.Texts())
+	}
+}
+
+func TestDetailsPanelEditsNotesAndCollapses(t *testing.T) {
+	h := newHarness(t)
+	h.addTask("买牛奶")
+
+	if err := h.tt.Click("买牛奶"); err != nil {
+		t.Fatalf("select task: %v", err)
+	}
+	if err := h.tt.Click("备注"); err != nil {
+		t.Fatalf("focus notes: %v", err)
+	}
+	h.tt.Type("全脂两盒\n周末买")
+	wantNotes := "全脂两盒\n周末买"
+	if got := h.inbox()[0].Notes; got != wantNotes {
+		t.Fatalf("notes = %q, want %q", got, wantNotes)
+	}
+
+	if err := h.tt.Click("隐藏详情"); err != nil {
+		t.Fatalf("collapse details: %v", err)
+	}
+	if _, ok := h.tt.Find("备注"); ok {
+		t.Error("details panel still shows its notes while collapsed")
+	}
+	if !h.tt.HasText("显示详情") {
+		t.Errorf("texts %q, want the button to reopen the details panel", h.tt.Texts())
+	}
+	if err := h.tt.Click("显示详情"); err != nil {
+		t.Fatalf("reopen details: %v", err)
+	}
+	if !h.tt.HasText(wantNotes) {
+		t.Errorf("texts %q, want the notes kept after reopening", h.tt.Texts())
+	}
+	if u := h.tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once, outside any binding, at %v", u)
+	}
+
+	h.restart()
+	if err := h.tt.Click("买牛奶"); err != nil {
+		t.Fatalf("select task after restart: %v", err)
+	}
+	if !h.tt.HasText("全脂两盒") {
+		t.Errorf("texts %q, want the persisted notes", h.tt.Texts())
+	}
+}
+
+func TestSpaceCompletesTaskInPlaceAndHidesWhenToggled(t *testing.T) {
+	h := newHarness(t)
+	h.addTask("买牛奶")
+	h.addTask("写周报")
+
+	if err := h.tt.Click("买牛奶"); err != nil {
+		t.Fatalf("select task: %v", err)
+	}
+	h.tt.Key(0, mui.KeySpace)
+	if got, want := titles(h.completed()), []string{"买牛奶"}; !slices.Equal(got, want) {
+		t.Fatalf("completed titles = %v, want %v", got, want)
+	}
+	if got, want := titles(h.inbox()), []string{"写周报"}; !slices.Equal(got, want) {
+		t.Fatalf("inbox titles = %v, want %v", got, want)
+	}
+	if !h.tt.HasText("买牛奶") {
+		t.Fatalf("completed row disappeared from the list; texts %q", h.tt.Texts())
+	}
+
+	// Select the other row so the details panel no longer shows 买牛奶, then
+	// hide completed rows.
+	if err := h.tt.Click("写周报"); err != nil {
+		t.Fatalf("select other task: %v", err)
+	}
+	if err := h.tt.Click("显示已完成"); err != nil {
+		t.Fatalf("toggle completed rows: %v", err)
+	}
+	if h.tt.HasText("买牛奶") {
+		t.Errorf("completed row still shown after hiding completed; texts %q", h.tt.Texts())
+	}
+	if err := h.tt.Click("显示已完成"); err != nil {
+		t.Fatalf("toggle completed rows back: %v", err)
+	}
+	if !h.tt.HasText("买牛奶") {
+		t.Errorf("completed row missing after showing completed again; texts %q", h.tt.Texts())
+	}
+	if u := h.tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once, outside any binding, at %v", u)
+	}
+}
+
+func TestDeleteSoftDeletesTaskFromList(t *testing.T) {
+	h := newHarness(t)
+	h.addTask("买牛奶")
+
+	if err := h.tt.Click("买牛奶"); err != nil {
+		t.Fatalf("select task: %v", err)
+	}
+	h.tt.Key(0, mui.KeyDelete)
+	if h.tt.HasText("买牛奶") {
+		t.Errorf("deleted task still shown; texts %q", h.tt.Texts())
+	}
+	if len(h.inbox()) != 0 {
+		t.Errorf("inbox has %d tasks after delete, want 0", len(h.inbox()))
+	}
+	if got, want := titles(h.trash()), []string{"买牛奶"}; !slices.Equal(got, want) {
+		t.Errorf("trash titles = %v, want %v", got, want)
+	}
+	if !h.tt.HasText("收件箱是空的") {
+		t.Errorf("texts %q, want the empty state after deleting the only task", h.tt.Texts())
+	}
+	if u := h.tt.Untracked(); len(u) > 0 {
+		t.Errorf("signals read once, outside any binding, at %v", u)
+	}
+
+	h.restart()
+	if h.tt.HasText("买牛奶") {
+		t.Errorf("deleted task came back after restart; texts %q", h.tt.Texts())
+	}
+}

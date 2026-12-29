@@ -1,3 +1,4 @@
-// Package ui is the mygo native-UI adapter. It is a placeholder until the UI
-// shell ticket; all business logic lives in todo/core.
+// Package ui is the mygo native-UI adapter. It renders the three-pane shell
+// in Simplified Chinese and turns every user action into a core use case; no
+// business logic lives here.
 package ui

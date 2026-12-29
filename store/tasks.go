@@ -85,6 +85,21 @@ func (s *Store) InboxTasks(ctx context.Context) ([]core.Task, error) {
 	return scanTasks(rows)
 }
 
+// InboxAllTasks returns uncategorised, dateless Tasks in Order, completed
+// ones included.
+func (s *Store) InboxAllTasks(ctx context.Context) ([]core.Task, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+taskColumns+` FROM task
+		 WHERE deleted = 0
+		   AND parent_type IS NULL AND planned_date IS NULL
+		 ORDER BY sort_order, created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: query inbox: %w", err)
+	}
+	defer rows.Close()
+	return scanTasks(rows)
+}
+
 // CompletedTasks returns completed Tasks, most recently completed first.
 func (s *Store) CompletedTasks(ctx context.Context) ([]core.Task, error) {
 	rows, err := s.db.QueryContext(ctx,
