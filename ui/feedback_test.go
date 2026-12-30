@@ -102,9 +102,10 @@ func slicesEqual(a, b []string) bool {
 	return true
 }
 
-// TestTaskRowControlsLineUpAndDoNotOverlap holds the row's three controls to
-// one line: the drag handle, the check box and the fold sit in 24 by 24 hit
-// boxes beside each other, before the title, with no overlap.
+// TestTaskRowControlsLineUpAndKeepLeftSpaceTight holds the row's check box,
+// fold and drag handle to one line inside 24 by 24 hit boxes, with the title
+// starting right after the check box on a leaf row and the drag handle at
+// the row's end, so no empty control slots or handles sit before the title.
 func TestTaskRowControlsLineUpAndDoNotOverlap(t *testing.T) {
 	h := newHarness(t)
 	parent := h.addTask("整理照片")
@@ -112,23 +113,35 @@ func TestTaskRowControlsLineUpAndDoNotOverlap(t *testing.T) {
 	h.addTask("买牛奶")
 	h.restart()
 
-	drag, ok := h.tt.Find("拖动：整理照片")
+	check, ok := h.tt.Find("完成：整理照片")
 	if !ok {
-		t.Fatalf("drag handle not found; texts %q", h.tt.Texts())
+		t.Fatalf("check box not found; texts %q", h.tt.Texts())
 	}
-	check, _ := h.tt.Find("完成：整理照片")
 	fold, ok := h.tt.Find("折叠：整理照片")
 	if !ok {
 		t.Fatalf("fold toggle not found; texts %q", h.tt.Texts())
 	}
-	if !(drag.X < check.X && check.X < fold.X) {
-		t.Errorf("control X = drag %v, check %v, fold %v; want drag, check, fold left to right", drag.X, check.X, fold.X)
+	drag, ok := h.tt.Find("拖动：整理照片")
+	if !ok {
+		t.Fatalf("drag handle not found; texts %q", h.tt.Texts())
 	}
-	if drag.X+drag.W > check.X+0.5 {
-		t.Errorf("drag handle right %v overlaps check box left %v", drag.X+drag.W, check.X)
+	leafCheck, ok := h.tt.Find("完成：买牛奶")
+	if !ok {
+		t.Fatalf("leaf check box not found; texts %q", h.tt.Texts())
+	}
+	parentTitle := h.titleBounds("整理照片")
+	leafTitle := h.titleBounds("买牛奶")
+	if !(check.X < fold.X && fold.X < parentTitle.X) {
+		t.Errorf("control X = check %v, fold %v, title %v; want check, fold, title left to right", check.X, fold.X, parentTitle.X)
 	}
 	if check.X+check.W > fold.X+0.5 {
 		t.Errorf("check box right %v overlaps fold left %v", check.X+check.W, fold.X)
+	}
+	if fold.X+fold.W > parentTitle.X+0.5 {
+		t.Errorf("fold right %v overlaps the title left %v", fold.X+fold.W, parentTitle.X)
+	}
+	if !(drag.X > leafTitle.X) || !(drag.X > parentTitle.X) {
+		t.Errorf("drag handle X = %v, want at the row's end after the titles (leaf %v, parent %v)", drag.X, leafTitle.X, parentTitle.X)
 	}
 	for name, r := range map[string]mui.Rect{"drag": drag, "check": check, "fold": fold} {
 		if r.W < 23.5 || r.H < 23.5 {
@@ -139,20 +152,16 @@ func TestTaskRowControlsLineUpAndDoNotOverlap(t *testing.T) {
 			t.Errorf("%s center Y = %v, check center Y = %v; want one line", name, center, other)
 		}
 	}
-	// A row without Subtasks has no fold, and its title starts where the
-	// parent's title does.
-	leafCheck, _ := h.tt.Find("完成：买牛奶")
+	// A leaf keeps the same check box column and starts its title right after
+	// the check box, with no empty fold or drag slot before it.
 	if leafCheck.X != check.X {
 		t.Errorf("leaf check X = %v, want the same column as the parent's %v", leafCheck.X, check.X)
 	}
-	parentTitle := h.titleBounds("整理照片")
-	leafTitle := h.titleBounds("买牛奶")
-	if parentTitle.X != leafTitle.X {
-		t.Errorf("title X = parent %v, leaf %v; want one aligned column", parentTitle.X, leafTitle.X)
+	if gap := leafTitle.X - (leafCheck.X + leafCheck.W); gap < 0 || gap > 12 {
+		t.Errorf("leaf title starts %v after its check box, want no more than 12 DIPs of space", gap)
 	}
-	// The title starts after the three control boxes, not under them.
-	if fold.X+fold.W > parentTitle.X+0.5 {
-		t.Errorf("fold right %v overlaps the title left %v", fold.X+fold.W, parentTitle.X)
+	if leafTitle.X >= parentTitle.X {
+		t.Errorf("leaf title X = %v, want before the parent's folded title %v (no placeholder before a leaf title)", leafTitle.X, parentTitle.X)
 	}
 	h.noUntracked()
 }

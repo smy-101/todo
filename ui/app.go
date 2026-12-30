@@ -29,6 +29,8 @@ type Service interface {
 	AnytimeWithCompleted(ctx context.Context) ([]core.Task, error)
 	Upcoming(ctx context.Context) ([]core.TaskSection, error)
 	UpcomingWithCompleted(ctx context.Context) ([]core.TaskSection, error)
+	CustomRange(ctx context.Context, start, end string) ([]core.TaskSection, error)
+	CustomRangeWithCompleted(ctx context.Context, start, end string) ([]core.TaskSection, error)
 	CompletedByWeek(ctx context.Context) ([]core.TaskSection, error)
 	SearchTasks(ctx context.Context, tasks []core.Task, query string) ([]core.Task, error)
 	WeeklyReview(ctx context.Context) (core.WeeklyReview, error)
@@ -55,6 +57,9 @@ type Service interface {
 	SetAutostart(ctx context.Context, enabled bool) (core.Settings, error)
 	SetDeadlineNotify(ctx context.Context, enabled bool) (core.Settings, error)
 	SetSidebarViews(ctx context.Context, ids []string) (core.Settings, error)
+	AddCustomView(ctx context.Context, in core.NewCustomView) (core.Settings, error)
+	UpdateCustomView(ctx context.Context, view core.CustomView) (core.Settings, error)
+	DeleteCustomView(ctx context.Context, id string) (core.Settings, error)
 	DueDeadlineNotifications(ctx context.Context) ([]core.Task, error)
 	Backup(ctx context.Context, w io.Writer) error
 	CopyDataTo(ctx context.Context, dir string) error
@@ -170,7 +175,7 @@ var (
 	listPaneStyle = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(space4),
+		s.Padding(space4, space3),
 		s.Gap(space3),
 		s.Background(s.Palette.Background),
 	)
@@ -201,9 +206,18 @@ var (
 	fieldLabelStyle       = s.Of(s.FontSize(fontSmall), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 	emptyStyle            = s.Of(s.FontSize(fontSmall), s.TextColor(s.Palette.TextMuted), s.Padding(space3))
 	listStyle             = s.Of(s.Grow(1), s.Height(0), s.MinHeight(120))
-	rowStyle              = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Padding(space1+2, space2), s.Radius(radiusRow))
-	// rowControlStyle is the 24 by 24 hit box of the controls before a
-	// Task's title: the drag handle, the check box and the Subtask fold.
+	// rowStyle is one Task row: a compact 32 DIP line with a quiet hover
+	// fill, the selected row taking the soft accent from the list.
+	rowStyle = s.Of(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Gap(space1+2),
+		s.Padding(space1, space1+2),
+		s.Radius(radiusRow),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+	)
+	// rowControlStyle is the 24 by 24 hit box of a Task row's controls: the
+	// check box, the Subtask fold and the drag handle at the row's end.
 	rowControlStyle = s.Of(
 		s.Width(sizeRowControl),
 		s.Height(sizeRowControl),
@@ -213,19 +227,16 @@ var (
 		s.Radius(radiusChip),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
 	)
-	// rowControlsStyle groups the three controls so that their hit boxes
-	// touch, with no gap between them.
-	rowControlsStyle = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.NoShrink(true))
 	// emptyStateStyle holds the hint and 新建任务 button an empty list shows.
 	emptyStateStyle = s.Of(s.Width(s.Fill), s.Gap(space2))
 	// taskRowStyle fills the row, so that its chips and actions line up at
 	// the row's end, away from where a click on the row's middle lands.
-	taskRowStyle  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Width(s.Fill))
+	taskRowStyle  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space1+2), s.Width(s.Fill))
 	draftRowStyle = s.Of(
 		s.Direction(s.Horizontal),
 		s.Align(s.Center),
-		s.Gap(space2),
-		s.Padding(space1+2, space2),
+		s.Gap(space1+2),
+		s.Padding(space1, space1+2),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
 		s.Radius(radiusRow),
@@ -299,9 +310,17 @@ type App struct {
 	showCompleted *mui.Signal[bool]
 	// sidebarViews are the ids of the fixed Views the sidebar shows, in
 	// sidebar order; viewToggles holds the 自定义视图 dialog's check boxes.
+	// customViews are the user's own free-range dated Views, listed in the
+	// sidebar after the fixed Views; the customForm* signals hold the date
+	// range form of the 自定义视图 dialog.
 	sidebarViews     *mui.Signal[[]string]
+	customViews      *mui.Signal[[]core.CustomView]
 	customViewsOpen  *mui.Signal[bool]
 	viewToggles      map[string]*mui.Signal[bool]
+	customFormID     *mui.Signal[string]
+	customFormName   *mui.Signal[string]
+	customFormRange  *mui.Signal[mui.DateRange]
+	customFormError  *mui.Signal[string]
 	detailsOpen      *mui.Signal[bool]
 	creating         *mui.Signal[bool]
 	draft            *mui.Signal[string]
@@ -495,8 +514,13 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 		selected:              mui.NewSignal(""),
 		showCompleted:         mui.NewSignal(true),
 		sidebarViews:          mui.NewSignalFunc(slices.Clone(settings.SidebarViews), slices.Equal),
+		customViews:           mui.NewSignalFunc(slices.Clone(settings.CustomViews), slices.Equal),
 		customViewsOpen:       mui.NewSignal(false),
 		viewToggles:           map[string]*mui.Signal[bool]{},
+		customFormID:          mui.NewSignal(""),
+		customFormName:        mui.NewSignal(""),
+		customFormRange:       mui.NewSignal(mui.DateRange{}),
+		customFormError:       mui.NewSignal(""),
 		detailsOpen:           mui.NewSignal(true),
 		creating:              mui.NewSignal(false),
 		draft:                 mui.NewSignal(""),
@@ -632,7 +656,13 @@ func (a *App) selectView(id string) {
 	switch id {
 	case viewInbox, viewToday, viewWeek, viewMonth, viewUpcoming, viewAnytime, viewCompleted, viewReview, viewTrash:
 	default:
-		return
+		if customID, ok := customViewIDFromView(id); ok {
+			if _, exists := a.customViewByID(customID); !exists {
+				return
+			}
+		} else {
+			return
+		}
 	}
 	if a.view.Peek() == id {
 		return
@@ -655,6 +685,7 @@ func (a *App) sidebarPane() {
 					a.viewItem(v.id, v.icon, v.label, v.shortcut)
 				}
 			})
+			mui.For(a.customViews, func(v core.CustomView) string { return customViewID(v.ID) }, a.customViewItem)
 		})
 		mui.SidebarSectionWith("目标", nil, mui.SidebarSectionOptions{
 			Action: &mui.SidebarAction{
@@ -872,9 +903,8 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 				})
 				mui.Show(a.creating, func() {
 					mui.Row().Style(draftRowStyle).Children(func() {
-						// The same three control slots as a Task row, so the typed
-						// title lines up with the titles below it.
-						mui.Box().Style(s.Width(sizeRowControl), s.Height(sizeRowControl), s.NoShrink(true))
+						// The check box's 24 by 24 hit box, so the typed title lines
+						// up with the titles below it.
 						mui.Box().Style(rowControlStyle).Children(func() {
 							mui.Box().Style(
 								s.Width(16),
@@ -884,7 +914,6 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 								s.BorderColor(s.Palette.Border),
 							)
 						})
-						mui.Box().Style(s.Width(sizeRowControl), s.Height(sizeRowControl), s.NoShrink(true))
 						mui.TextInput(a.draft).
 							Placeholder("新任务标题").
 							OnSubmit(a.commitDraft).
@@ -1066,7 +1095,11 @@ func (a *App) summaryParts() []summaryPart {
 			parts = append(parts, summaryPart{text: fmt.Sprintf("%d 项", n)})
 		}
 	default:
-		countTasks(a.tasks.Get())
+		if _, ok := customViewIDFromView(view); ok {
+			countTasks(flattenSections(a.sections.Get()))
+		} else {
+			countTasks(a.tasks.Get())
+		}
 	}
 	withDots := make([]summaryPart, 0, 2*len(parts))
 	for i, part := range parts {
@@ -1401,11 +1434,23 @@ func (a *App) commitDraft() {
 // Inbox, a Project and a Goal the Task starts without a date.
 func (a *App) draftPlannedDate() string {
 	today := a.svc.TodayDate()
-	switch a.view.Peek() {
+	view := a.view.Peek()
+	switch view {
 	case viewToday, viewWeek, viewMonth:
 		return today
 	case viewUpcoming:
 		return dayOffset(today, 1)
+	}
+	// A Task made in a custom dated View starts on the day of its range the
+	// View is showing: today while today is in range, else the range's
+	// first day, so that it stays in the View it was made in.
+	if customID, ok := customViewIDFromView(view); ok {
+		if custom, exists := a.customViewByID(customID); exists {
+			if today >= custom.Start && today <= custom.End {
+				return today
+			}
+			return custom.Start
+		}
 	}
 	return ""
 }
@@ -1554,6 +1599,14 @@ func (a *App) parentOf(task core.Task) (core.Task, bool) {
 
 func (a *App) viewTasks(id string) ([]core.Task, []core.TaskSection, error) {
 	ctx := context.Background()
+	if customID, ok := customViewIDFromView(id); ok {
+		custom, exists := a.customViewByID(customID)
+		if !exists {
+			return nil, nil, fmt.Errorf("ui: unknown custom view %q", id)
+		}
+		sections, err := a.svc.CustomRangeWithCompleted(ctx, custom.Start, custom.End)
+		return flattenSections(sections), sections, err
+	}
 	switch id {
 	case viewToday:
 		tasks, err := a.svc.TodayWithCompleted(ctx)
@@ -1594,6 +1647,12 @@ func (a *App) viewHeading() string {
 	if v, ok := fixedViewByID(view); ok {
 		return v.label
 	}
+	if customID, ok := customViewIDFromView(view); ok {
+		if custom, exists := a.customViewByID(customID); exists {
+			return custom.Name
+		}
+		return "自定义视图"
+	}
 	if projectID, ok := projectIDFromView(view); ok {
 		for _, project := range a.projects.Get() {
 			if project.ID == projectID {
@@ -1613,6 +1672,11 @@ func (a *App) viewHeading() string {
 
 func (a *App) emptyListText() string {
 	view := a.view.Get()
+	if customID, ok := customViewIDFromView(view); ok {
+		if custom, exists := a.customViewByID(customID); exists {
+			return "「" + custom.Name + "」范围内没有任务，按 Enter 新建任务"
+		}
+	}
 	switch view {
 	case viewToday:
 		return "今天没有要做的任务，按 Enter 新建任务"

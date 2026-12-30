@@ -2,9 +2,12 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
+
+	"todo/internal/uuid"
 )
 
 // WeekStart names the weekday a week starts on.
@@ -33,6 +36,9 @@ const (
 	// sidebarViewsSettingKey is the setting row holding the ids of the Views
 	// the sidebar shows, comma-separated.
 	sidebarViewsSettingKey = "sidebar_views"
+	// customViewsSettingKey is the setting row holding the user's custom
+	// dated Views as a JSON array.
+	customViewsSettingKey = "custom_views"
 )
 
 // DefaultGlobalHotkey is the global shortcut a fresh install binds to Quick
@@ -87,6 +93,24 @@ func ParseWeekStart(value string) (WeekStart, error) {
 	}
 }
 
+// CustomView is a user-defined dated View: a named range of local calendar
+// days, both ends included, whose Planned Tasks it lists like This Week
+// lists a week. The range is free: Start and End are chosen by the user
+// rather than fixed by a preset.
+type CustomView struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+// NewCustomView is a CustomView before core gives it an id.
+type NewCustomView struct {
+	Name  string
+	Start string
+	End   string
+}
+
 // Settings are the user's persisted preferences.
 type Settings struct {
 	// WeekStart is the day a week starts on. The default is Monday.
@@ -103,6 +127,9 @@ type Settings struct {
 	// the sidebar lists them: Inbox, Today and Upcoming by default, others
 	// added or removed by the user.
 	SidebarViews []string
+	// CustomViews are the user's named dated Views, each a free range of
+	// local calendar days, in the order the sidebar lists them.
+	CustomViews []CustomView
 }
 
 // defaultSettings is what a fresh install starts from: weeks begin on Monday,
@@ -193,6 +220,15 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 			settings.SidebarViews = views
 		}
 	}
+	rawCustomViews, err := s.store.GetSetting(ctx, customViewsSettingKey)
+	if err != nil {
+		return Settings{}, fmt.Errorf("core: read settings: %w", err)
+	}
+	if rawCustomViews != "" {
+		if views, parseErr := parseCustomViews(rawCustomViews); parseErr == nil {
+			settings.CustomViews = views
+		}
+	}
 	return settings, nil
 }
 
@@ -221,6 +257,174 @@ func (s *Service) SetSidebarViews(ctx context.Context, ids []string) (Settings, 
 		return Settings{}, fmt.Errorf("core: set sidebar views: %w", err)
 	}
 	return s.Settings(ctx)
+}
+
+// AddCustomView creates a named free-range dated View and persists it. The
+// name must be non-empty and unique among the custom Views, both dates must
+// be YYYY-MM-DD with Start no later than End; anything else is refused with
+// ErrInvalidCustomView.
+func (s *Service) AddCustomView(ctx context.Context, in NewCustomView) (Settings, error) {
+	views, err := s.customViews(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	view, err := normalizeCustomView(CustomView{
+		ID:    uuid.New(),
+		Name:  in.Name,
+		Start: in.Start,
+		End:   in.End,
+	})
+	if err != nil {
+		return Settings{}, fmt.Errorf("core: add custom view: %w", err)
+	}
+	views = append(views, view)
+	if _, err := normalizeCustomViews(views); err != nil {
+		return Settings{}, fmt.Errorf("core: add custom view: %w", err)
+	}
+	if err := s.writeCustomViews(ctx, views); err != nil {
+		return Settings{}, fmt.Errorf("core: add custom view: %w", err)
+	}
+	return s.Settings(ctx)
+}
+
+// UpdateCustomView changes the name or date range of a custom View and
+// persists it. An unknown id is refused with ErrNotFound; an invalid name
+// or range with ErrInvalidCustomView.
+func (s *Service) UpdateCustomView(ctx context.Context, view CustomView) (Settings, error) {
+	views, err := s.customViews(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	at := -1
+	for i := range views {
+		if views[i].ID == view.ID {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return Settings{}, fmt.Errorf("core: update custom view: %s: %w", view.ID, ErrNotFound)
+	}
+	normalized, err := normalizeCustomView(view)
+	if err != nil {
+		return Settings{}, fmt.Errorf("core: update custom view: %w", err)
+	}
+	views[at] = normalized
+	if _, err := normalizeCustomViews(views); err != nil {
+		return Settings{}, fmt.Errorf("core: update custom view: %w", err)
+	}
+	if err := s.writeCustomViews(ctx, views); err != nil {
+		return Settings{}, fmt.Errorf("core: update custom view: %w", err)
+	}
+	return s.Settings(ctx)
+}
+
+// DeleteCustomView removes a custom View from the settings. Deleting an
+// unknown id is a no-op, so a stale action cannot fail or remove another
+// View.
+func (s *Service) DeleteCustomView(ctx context.Context, id string) (Settings, error) {
+	views, err := s.customViews(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	kept := make([]CustomView, 0, len(views))
+	for _, view := range views {
+		if view.ID != id {
+			kept = append(kept, view)
+		}
+	}
+	if err := s.writeCustomViews(ctx, kept); err != nil {
+		return Settings{}, fmt.Errorf("core: delete custom view: %w", err)
+	}
+	return s.Settings(ctx)
+}
+
+// customViews reads the stored custom Views; an unreadable value yields
+// none, as Settings does.
+func (s *Service) customViews(ctx context.Context) ([]CustomView, error) {
+	raw, err := s.store.GetSetting(ctx, customViewsSettingKey)
+	if err != nil {
+		return nil, fmt.Errorf("core: read custom views: %w", err)
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	views, err := parseCustomViews(raw)
+	if err != nil {
+		return nil, nil
+	}
+	return views, nil
+}
+
+func (s *Service) writeCustomViews(ctx context.Context, views []CustomView) error {
+	if views == nil {
+		views = []CustomView{}
+	}
+	raw, err := json.Marshal(views)
+	if err != nil {
+		return fmt.Errorf("core: encode custom views: %w", err)
+	}
+	return s.store.SetSetting(ctx, customViewsSettingKey, string(raw))
+}
+
+func parseCustomViews(raw string) ([]CustomView, error) {
+	var views []CustomView
+	if err := json.Unmarshal([]byte(raw), &views); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidCustomView, err)
+	}
+	if len(views) == 0 {
+		return nil, nil
+	}
+	return normalizeCustomViews(views)
+}
+
+// normalizeCustomViews trims and checks each View and refuses duplicate ids
+// or names. The order of views is kept, since the sidebar lists them in the
+// user's order.
+func normalizeCustomViews(views []CustomView) ([]CustomView, error) {
+	out := make([]CustomView, 0, len(views))
+	ids := make(map[string]bool, len(views))
+	names := make(map[string]bool, len(views))
+	for _, raw := range views {
+		view, err := normalizeCustomView(raw)
+		if err != nil {
+			return nil, err
+		}
+		if ids[view.ID] {
+			return nil, fmt.Errorf("%w: duplicate id %q", ErrInvalidCustomView, view.ID)
+		}
+		ids[view.ID] = true
+		key := strings.ToLower(view.Name)
+		if names[key] {
+			return nil, fmt.Errorf("%w: duplicate name %q", ErrInvalidCustomView, view.Name)
+		}
+		names[key] = true
+		out = append(out, view)
+	}
+	return out, nil
+}
+
+func normalizeCustomView(view CustomView) (CustomView, error) {
+	view.ID = strings.TrimSpace(view.ID)
+	view.Name = strings.TrimSpace(view.Name)
+	if view.ID == "" {
+		return CustomView{}, fmt.Errorf("%w: empty id", ErrInvalidCustomView)
+	}
+	if view.Name == "" {
+		return CustomView{}, fmt.Errorf("%w: empty name", ErrInvalidCustomView)
+	}
+	start, err := parseCalendarDate(view.Start)
+	if err != nil {
+		return CustomView{}, fmt.Errorf("%w: start %v", ErrInvalidCustomView, err)
+	}
+	end, err := parseCalendarDate(view.End)
+	if err != nil {
+		return CustomView{}, fmt.Errorf("%w: end %v", ErrInvalidCustomView, err)
+	}
+	if start.After(end) {
+		return CustomView{}, fmt.Errorf("%w: start %s after end %s", ErrInvalidCustomView, view.Start, view.End)
+	}
+	return view, nil
 }
 
 // SetGlobalHotkey changes the global Quick Capture accelerator and persists

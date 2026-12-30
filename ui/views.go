@@ -70,7 +70,7 @@ func (a *App) sectionHeader(view string, section core.TaskSection) string {
 	if section.Overdue {
 		return "逾期"
 	}
-	if view == viewWeek {
+	if view == viewWeek || isCustomView(view) {
 		return daySectionLabel(section.Start)
 	}
 	if view == viewUpcoming {

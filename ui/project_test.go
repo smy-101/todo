@@ -315,14 +315,14 @@ func TestSubtaskTreeIndentsThreeLevelsAndCollapses(t *testing.T) {
 			t.Fatalf("tree missing %q; texts %q", title, h.tt.Texts())
 		}
 	}
-	rootHandle, _ := h.tt.Find("拖动：第一层")
-	childHandle, _ := h.tt.Find("拖动：第二层")
-	grandHandle, _ := h.tt.Find("拖动：第三层")
-	if !(rootHandle.X < childHandle.X && childHandle.X < grandHandle.X) {
-		t.Errorf("indent X = %v, %v, %v; want increasing per level", rootHandle.X, childHandle.X, grandHandle.X)
+	rootCheck, _ := h.tt.Find("完成：第一层")
+	childCheck, _ := h.tt.Find("完成：第二层")
+	grandCheck, _ := h.tt.Find("完成：第三层")
+	if !(rootCheck.X < childCheck.X && childCheck.X < grandCheck.X) {
+		t.Errorf("indent X = %v, %v, %v; want increasing per level", rootCheck.X, childCheck.X, grandCheck.X)
 	}
-	if childHandle.X-rootHandle.X != grandHandle.X-childHandle.X {
-		t.Errorf("indent steps = %v and %v, want equal", childHandle.X-rootHandle.X, grandHandle.X-childHandle.X)
+	if childCheck.X-rootCheck.X != grandCheck.X-childCheck.X {
+		t.Errorf("indent steps = %v and %v, want equal", childCheck.X-rootCheck.X, grandCheck.X-childCheck.X)
 	}
 
 	if err := h.tt.Click("折叠：第二层"); err != nil {
@@ -450,10 +450,10 @@ func TestDragHandleOntoTaskReparentsSubtask(t *testing.T) {
 		t.Fatalf("task parent after drop on task = %s/%s, want task/%s", stored.ParentType, stored.ParentID, a.ID)
 	}
 	h.tt.Frame()
-	rootHandle, _ := h.tt.Find("拖动：父任务")
-	childHandle, _ := h.tt.Find("拖动：要移动")
-	if childHandle.X <= rootHandle.X {
-		t.Errorf("reparented task X = %v, want indented past parent X = %v", childHandle.X, rootHandle.X)
+	rootCheck, _ := h.tt.Find("完成：父任务")
+	childCheck, _ := h.tt.Find("完成：要移动")
+	if childCheck.X <= rootCheck.X {
+		t.Errorf("reparented task X = %v, want indented past parent X = %v", childCheck.X, rootCheck.X)
 	}
 	h.noUntracked()
 }
