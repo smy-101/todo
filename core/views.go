@@ -346,6 +346,64 @@ func (s *Service) RolloverOverdue(ctx context.Context, period RolloverPeriod) ([
 	return updated, nil
 }
 
+// CustomRange lists unfinished Tasks whose Planned Date falls in the
+// inclusive local calendar range Start..End, segmented by day as This Week
+// is, with Overdue Tasks first in their own section. It backs the user's
+// custom dated Views, so its filtering matches the fixed dated Views.
+func (s *Service) CustomRange(ctx context.Context, start, end string) ([]TaskSection, error) {
+	return s.customRange(ctx, start, end, false)
+}
+
+// CustomRangeWithCompleted lists a custom range's Tasks with completed ones
+// included, so the list can show or hide them in place.
+func (s *Service) CustomRangeWithCompleted(ctx context.Context, start, end string) ([]TaskSection, error) {
+	return s.customRange(ctx, start, end, true)
+}
+
+func (s *Service) customRange(ctx context.Context, start, end string, includeCompleted bool) ([]TaskSection, error) {
+	startDay, err := parseCalendarDate(start)
+	if err != nil {
+		return nil, fmt.Errorf("core: list custom range: %w", err)
+	}
+	endDay, err := parseCalendarDate(end)
+	if err != nil {
+		return nil, fmt.Errorf("core: list custom range: %w", err)
+	}
+	if startDay.After(endDay) {
+		return nil, fmt.Errorf("core: list custom range: %w: %s after %s", ErrInvalidDate, start, end)
+	}
+	todayStr := s.today()
+	tasks, err := s.viewSourceTasks(ctx, includeCompleted)
+	if err != nil {
+		return nil, fmt.Errorf("core: list custom range: %w", err)
+	}
+	var overdue []Task
+	byDate := make(map[string][]Task)
+	for _, task := range tasks {
+		if task.PlannedDate == "" || task.PlannedDate < start || task.PlannedDate > end {
+			continue
+		}
+		if isTaskOverdue(task, todayStr) {
+			overdue = append(overdue, task)
+			continue
+		}
+		byDate[task.PlannedDate] = append(byDate[task.PlannedDate], task)
+	}
+	sections := make([]TaskSection, 0, len(byDate)+1)
+	if len(overdue) > 0 {
+		sections = append(sections, TaskSection{Overdue: true, Tasks: overdue})
+	}
+	days := make([]string, 0, len(byDate))
+	for day := range byDate {
+		days = append(days, day)
+	}
+	sort.Strings(days)
+	for _, day := range days {
+		sections = append(sections, TaskSection{Start: day, End: day, Tasks: byDate[day]})
+	}
+	return sections, nil
+}
+
 // viewSourceTasks reads the Tasks a dated View filters: the unfinished ones,
 // or every live Task when the View lists completed ones too.
 func (s *Service) viewSourceTasks(ctx context.Context, includeCompleted bool) ([]Task, error) {

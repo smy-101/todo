@@ -35,6 +35,10 @@ var (
 	// ErrInvalidSidebarViews reports that the sidebar views setting names an
 	// unknown View or is empty.
 	ErrInvalidSidebarViews = errors.New("core: invalid sidebar views")
+	// ErrInvalidCustomView reports that a custom dated View has an empty
+	// name, an invalid or reversed date range, a duplicate id or a duplicate
+	// name.
+	ErrInvalidCustomView = errors.New("core: invalid custom view")
 	// ErrInvalidRolloverPeriod reports that a Rollover names neither This
 	// Week nor This Month.
 	ErrInvalidRolloverPeriod = errors.New("core: invalid rollover period")

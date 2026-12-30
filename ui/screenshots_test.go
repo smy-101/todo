@@ -76,6 +76,7 @@ func TestRenderScreenshots(t *testing.T) {
 		{"goal", func(h *harness) { click(t, h, "今年跑 500 公里") }, nil},
 		{"completed", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key7) }, nil},
 		{"trash", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key1); click(t, h, "回收站") }, nil},
+		{"custom-views", func(h *harness) { click(t, h, "自定义视图") }, func(h *harness) { click(t, h, "关闭") }},
 		{"settings", func(h *harness) { h.tt.Key(mui.Cmd, mui.KeyComma) }, func(h *harness) { click(t, h, "关闭") }},
 		{"shortcuts", func(h *harness) { h.tt.Key(mui.Shift, mui.KeySlash) }, func(h *harness) { click(t, h, "关闭") }},
 		{"goal-form", func(h *harness) { click(t, h, "新建目标") }, func(h *harness) { click(t, h, "取消") }},

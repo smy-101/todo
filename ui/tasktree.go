@@ -69,7 +69,7 @@ func (a *App) visibleRows() []taskRowItem {
 		return nil
 	}
 	query := strings.TrimSpace(a.searchQuery.Get())
-	if view == viewWeek || view == viewMonth || view == viewUpcoming || view == viewCompleted {
+	if view == viewWeek || view == viewMonth || view == viewUpcoming || view == viewCompleted || isCustomView(view) {
 		sections := a.sections.Get()
 		// The Completed View is made of completed Tasks, so it always lists
 		// them; every other dated View hides them while 显示已完成 is off.
@@ -281,15 +281,12 @@ func (a *App) taskRow(item taskRowItem, r mui.ListRow) {
 	actionsShow := func() bool { return hovered.Get() || r.Selected() }
 	mui.Row().Style(taskRowStyle).Children(func() {
 		mui.Box().Style(s.Width(float32(item.Depth)*18), s.NoShrink(true))
-		mui.Row().Style(rowControlsStyle).Children(func() {
-			a.dragHandle(task, actionsShow)
-			a.taskCheck(task)
-			if item.HasChildren {
-				a.collapseToggle(item)
-			} else {
-				mui.Box().Style(s.Width(sizeRowControl), s.Height(sizeRowControl), s.NoShrink(true))
-			}
-		})
+		a.taskCheck(task)
+		// Only a Task with Subtasks has a fold; a leaf takes no placeholder
+		// before its title, so the title starts right after its check box.
+		if item.HasChildren {
+			a.collapseToggle(item)
+		}
 		// A Subtask listed without its parent above it says whose it is. The
 		// parent is a memo, so the signals it reads are read in a binding.
 		if item.Depth == 0 && task.ParentType == core.ParentTask {
@@ -326,6 +323,10 @@ func (a *App) taskRow(item taskRowItem, r mui.ListRow) {
 		}
 		a.rowDateField(task, datePlanned, actionsShow)
 		a.rowDateField(task, dateDeadline, actionsShow)
+		// The drag handle sits at the row's end, quiet until the row is
+		// hovered or chosen, so the left of the row holds only the check box
+		// and, on a parent, the fold.
+		a.dragHandle(task, actionsShow)
 	})
 }
 
@@ -446,7 +447,7 @@ func (a *App) sectionHeaderRow(item taskRowItem) {
 			s.Direction(s.Horizontal),
 			s.Align(s.Center),
 			s.Width(s.Fill),
-			s.Padding(space1, 0),
+			s.Padding(space2, 0, space1, 0),
 			s.Background(s.Palette.Background),
 		).
 		Children(func() {

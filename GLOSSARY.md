@@ -74,6 +74,10 @@ _Avoid_: 周期、cycle、RRULE（那是存储格式）
 按日期范围、状态或归属自动计算出的任务列表。**View** 不是容器，任务不会被"移动"进去。
 _Avoid_: 列表、list、filter、筛选器、智能列表、smart list
 
+**Custom View（自定义视图）**:
+由使用者命名、起止日期可自由选择的 **View**，列出 **Planned Date** 落在该区间内（含首尾）的 **Task**。配置保存在本地设置里。
+_Avoid_: 筛选器、filter、智能列表、保存的筛选
+
 **Today（今天）**:
 一个 **View**：**Planned Date** 不晚于今天且未完成的 **Task**；逾期的排在最前。
 _Avoid_: 今日、today list、My Day
