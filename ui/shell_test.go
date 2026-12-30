@@ -106,6 +106,26 @@ func (h *harness) restart() {
 	h.start()
 }
 
+// allViewIDs are every fixed View the sidebar can show.
+var allViewIDs = []string{"inbox", "today", "week", "month", "upcoming", "anytime", "review", "completed", "trash"}
+
+// showViews sets the Views the sidebar shows, then reopens the window so the
+// sidebar follows the persisted setting.
+func (h *harness) showViews(ids ...string) {
+	h.t.Helper()
+	if _, err := h.svc.SetSidebarViews(context.Background(), ids); err != nil {
+		h.t.Fatalf("set sidebar views %v: %v", ids, err)
+	}
+	h.restart()
+}
+
+// showAllViews puts every fixed View in the sidebar, for tests about the
+// Views themselves rather than the default sidebar.
+func (h *harness) showAllViews() {
+	h.t.Helper()
+	h.showViews(allViewIDs...)
+}
+
 // addTask creates a Task through core and restarts the view on the same data,
 // as reopening the app would after an earlier run.
 func (h *harness) addTask(title string) core.Task {
@@ -219,9 +239,16 @@ func TestShellStartsWithThreeColumnsAndEmptyInbox(t *testing.T) {
 	if !h.tt.HasText("收件箱是空的") {
 		t.Errorf("texts %q, want the empty Inbox state", h.tt.Texts())
 	}
-	for _, label := range []string{"收件箱", "今天", "本周", "本月", "随时", "已完成", "目标", "项目"} {
+	for _, label := range []string{"收件箱", "今天", "未来", "目标", "项目"} {
 		if !h.tt.HasText(label) {
 			t.Errorf("sidebar or details is missing %q; texts %q", label, h.tt.Texts())
+		}
+	}
+	// The sidebar starts with 收件箱, 今天 and 未来 alone; the other Views
+	// are added from the 自定义视图 dialog.
+	for _, label := range []string{"本周", "本月", "随时", "已完成", "周回顾", "回收站"} {
+		if h.tt.HasText(label) {
+			t.Errorf("sidebar shows %q before it was added; texts %q", label, h.tt.Texts())
 		}
 	}
 	sidebar, ok := h.tt.Find("侧栏")

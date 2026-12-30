@@ -25,6 +25,7 @@ func (h *harness) completeOn(at time.Time, title string) core.Task {
 
 func TestWeeklyReviewRendersThreeBlocksByDayAndNextWeekDays(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 
 	h.completeOn(time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC), "上周完成")
 	h.completeOn(time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC), "周一完成")
@@ -106,6 +107,7 @@ func TestWeeklyReviewRendersThreeBlocksByDayAndNextWeekDays(t *testing.T) {
 
 func TestWeeklyReviewRolloverSingleAndAllRemoveFromOverdue(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	single := h.createDated("逾期一", "2026-12-28", "")
 	remaining := h.createDated("逾期二", "2026-12-20", "")
 	future := h.createDated("未来任务", "2026-12-30", "")
@@ -171,6 +173,7 @@ func TestWeeklyReviewRolloverSingleAndAllRemoveFromOverdue(t *testing.T) {
 
 func TestWeeklyReviewDragIntoNextWeekWritesPlannedDate(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	overdue := h.createDated("拖拽任务", "2026-12-28", "")
 	planned := h.createDated("已排任务", "2027-01-05", "")
 	h.restart()
@@ -236,6 +239,7 @@ func TestWeeklyReviewDragIntoNextWeekWritesPlannedDate(t *testing.T) {
 
 func TestWeeklyReviewDragArbitraryTaskIntoNextWeekWritesPlannedDate(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	inbox, err := h.svc.CreateTask(context.Background(), core.NewTask{Title: "收件箱任务"})
 	if err != nil {
 		t.Fatalf("create inbox task: %v", err)
@@ -325,6 +329,7 @@ func TestWeeklyReviewDragArbitraryTaskIntoNextWeekWritesPlannedDate(t *testing.T
 
 func TestWeeklyReviewDueCheckInsJumpToGoalAndClearAfterLogging(t *testing.T) {
 	h := newHarness(t) // 2026-12-29 09:00 UTC
+	h.showAllViews()
 	goal := h.createGoal(core.NewGoal{
 		Title:          "月度目标",
 		TargetMonth:    "2027-12",

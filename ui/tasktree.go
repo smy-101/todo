@@ -71,6 +71,11 @@ func (a *App) visibleRows() []taskRowItem {
 	query := strings.TrimSpace(a.searchQuery.Get())
 	if view == viewWeek || view == viewMonth || view == viewUpcoming || view == viewCompleted {
 		sections := a.sections.Get()
+		// The Completed View is made of completed Tasks, so it always lists
+		// them; every other dated View hides them while 显示已完成 is off.
+		if view != viewCompleted {
+			sections = filterSectionsCompleted(sections, a.showCompleted.Get())
+		}
 		if query != "" {
 			sections = filterSectionsBySearch(sections, a.searchMatchSet())
 		}
@@ -276,13 +281,15 @@ func (a *App) taskRow(item taskRowItem, r mui.ListRow) {
 	actionsShow := func() bool { return hovered.Get() || r.Selected() }
 	mui.Row().Style(taskRowStyle).Children(func() {
 		mui.Box().Style(s.Width(float32(item.Depth)*18), s.NoShrink(true))
-		a.taskCheck(task)
-		a.dragHandle(task)
-		if item.HasChildren {
-			a.collapseToggle(item)
-		} else {
-			mui.Box().Style(s.Width(18), s.NoShrink(true))
-		}
+		mui.Row().Style(rowControlsStyle).Children(func() {
+			a.dragHandle(task, actionsShow)
+			a.taskCheck(task)
+			if item.HasChildren {
+				a.collapseToggle(item)
+			} else {
+				mui.Box().Style(s.Width(sizeRowControl), s.Height(sizeRowControl), s.NoShrink(true))
+			}
+		})
 		// A Subtask listed without its parent above it says whose it is. The
 		// parent is a memo, so the signals it reads are read in a binding.
 		if item.Depth == 0 && task.ParentType == core.ParentTask {
@@ -322,12 +329,11 @@ func (a *App) taskRow(item taskRowItem, r mui.ListRow) {
 	})
 }
 
-// taskCheck is a Task's check box: a round box before its title, empty
-// until the Task is done and filled once it is, that completes the Task
-// when clicked (Space does the same). It only completes: a completed Task
-// is not reopened from here, as v1 has no reopening, so clicking a filled
-// box leaves it as it is. Assistive technology reads it as the check box
-// of the Task, checked while the Task is done.
+// taskCheck is a Task's check box: a round box in the row's 24 by 24
+// control hit box, empty until the Task is done and filled once it is. A
+// click completes the Task, and a click on a filled box clears its
+// completion again (Space does the same). Assistive technology reads it as
+// the check box of the Task, checked while the Task is done.
 func (a *App) taskCheck(task core.Task) mui.Element {
 	completed := task.CompletedAt != nil
 	done := mui.NewSignal(completed)
@@ -341,16 +347,18 @@ func (a *App) taskCheck(task core.Task) mui.Element {
 			a.completeTask(task.ID)
 			return
 		}
-		// Turned off again by a click on a filled box: nothing undoes a
-		// completion, so the box goes back to as it was.
-		done.Set(completed)
+		a.reopenTask(task.ID)
 	})
+	tip := "完成 · Space"
+	if completed {
+		tip = "取消完成 · Space"
+	}
 	return mui.CheckboxBase(done).
 		Label("完成："+task.Title).
-		Tooltip("完成 · Space").
+		Tooltip(tip).
 		// The box's radius, so the focus ring Tab draws around the check box
 		// is round as well.
-		Style(s.NoShrink(true), s.Padding(0), s.Margin(0, space1, 0, 0), s.Radius(8)).
+		Style(s.NoShrink(true), s.Width(sizeRowControl), s.Height(sizeRowControl), s.Padding(0), s.Margin(0), s.Justify(s.Center), s.Radius(8)).
 		Children(func() {
 			mui.Box().Style(
 				s.Width(16),
@@ -446,22 +454,25 @@ func (a *App) sectionHeaderRow(item taskRowItem) {
 		})
 }
 
-func (a *App) dragHandle(task core.Task) mui.Element {
+// dragHandle is a Task's drag handle: six dots in a 24 by 24 hit box. It is
+// quiet until the row is hovered or chosen, keeping its place so that titles
+// never move; it stays draggable while hidden.
+func (a *App) dragHandle(task core.Task, show func() bool) mui.Element {
 	return mui.Box().
 		Style(
-			s.Width(14),
-			s.Height(18),
-			s.NoShrink(true),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Radius(radiusChip),
+			rowControlStyle,
 			s.Cursor(s.CursorMove),
-			s.Hover(s.Background(s.Palette.SurfaceHover)),
+			s.Dynamic(func() s.Attr {
+				if show() {
+					return s.Opacity(1)
+				}
+				return s.Opacity(0)
+			}),
 		).
 		Label("拖动：" + task.Title).
 		Tooltip("拖动到项目或任务上改变归属；右键可上移、下移").
 		Children(func() {
-			mui.Text("⋮").Style(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted))
+			mui.Icon(gripIcon).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
 		}).
 		Drag(taskDrag{ID: task.ID}).
 		OnDragging(func(on bool) {
@@ -471,27 +482,22 @@ func (a *App) dragHandle(task core.Task) mui.Element {
 		})
 }
 
+// collapseToggle is a Task's Subtask fold: a chevron pointing down while the
+// Subtasks show and right while they are folded. It is always visible, since
+// it says a state and is not a tool that appears on hover.
 func (a *App) collapseToggle(item taskRowItem) mui.Element {
 	label := "折叠：" + item.Task.Title
-	arrow := "▾"
+	icon := chevronDownIcon
 	if item.Collapsed {
 		label = "展开：" + item.Task.Title
-		arrow = "▸"
+		icon = chevronRightIcon
 	}
 	return mui.Box().
-		Style(
-			s.Width(18),
-			s.Height(18),
-			s.NoShrink(true),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Radius(radiusChip),
-			s.Hover(s.Background(s.Palette.SurfaceHover)),
-		).
+		Style(rowControlStyle).
 		Label(label).
 		OnClick(func() { a.toggleCollapsed(item.Task.ID) }).
 		Children(func() {
-			mui.Text(arrow).Style(s.FontSize(fontMicro), s.TextColor(s.Palette.TextMuted))
+			mui.Icon(icon).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
 		})
 }
 

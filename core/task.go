@@ -263,6 +263,28 @@ func (s *Service) CompleteTask(ctx context.Context, id string) (Task, error) {
 	return task, nil
 }
 
+// ReopenTask clears a Task's completion, putting it back among the unfinished
+// Tasks. Reopening an unfinished Task changes nothing. A Recurring Task's
+// next instance, created when this one was completed, is left as it is, so
+// both instances stay live until one is completed, deleted or rescheduled.
+func (s *Service) ReopenTask(ctx context.Context, id string) (Task, error) {
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return Task{}, fmt.Errorf("core: %s task: %w", OpReopen, err)
+	}
+	if task.CompletedAt == nil {
+		return task, nil
+	}
+	now := s.nowUTC()
+	task.CompletedAt = nil
+	task.UpdatedAt = now
+	task.UpdatedByDeviceID = s.deviceID
+	if err := s.store.UpdateTask(ctx, task, OpReopen); err != nil {
+		return Task{}, fmt.Errorf("core: %s task: %w", OpReopen, err)
+	}
+	return task, nil
+}
+
 // nextInstance builds the instance that follows task when a Recurring Task is
 // completed, and stamps task with its series id if it had none yet.
 func (s *Service) nextInstance(ctx context.Context, task *Task, now time.Time) (*Task, error) {

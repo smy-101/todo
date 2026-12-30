@@ -49,8 +49,26 @@ func (s *Service) TodayDate() string {
 // with overdue Tasks first. Within each group Tasks keep their Order. A Task
 // is overdue when its Planned Date or its Deadline is before today.
 func (s *Service) Today(ctx context.Context) ([]Task, error) {
+	return s.todayView(ctx, false)
+}
+
+// TodayWithCompleted lists Today's Tasks with completed ones included, so
+// that a list can keep a completed row in place while the user hides or
+// shows completed rows. Completed Tasks are never Overdue, so they follow
+// the overdue and today groups in Order.
+func (s *Service) TodayWithCompleted(ctx context.Context) ([]Task, error) {
+	return s.todayView(ctx, true)
+}
+
+func (s *Service) todayView(ctx context.Context, includeCompleted bool) ([]Task, error) {
 	today := s.today()
-	tasks, err := s.store.TodayTasks(ctx, today)
+	var tasks []Task
+	var err error
+	if includeCompleted {
+		tasks, err = s.store.TodayAllTasks(ctx, today)
+	} else {
+		tasks, err = s.store.TodayTasks(ctx, today)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("core: list today: %w", err)
 	}

@@ -13,6 +13,7 @@ import (
 
 func TestTrashViewListsRestoresAndGatesPurgeButtons(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	task := h.addTask("旧任务")
 	project := h.createProject("旧项目")
 	projectTask := h.createTaskIn(core.TaskParent{Type: core.ParentProject, ID: project.ID}, "项目子任务")
@@ -142,6 +143,7 @@ func TestTrashViewListsRestoresAndGatesPurgeButtons(t *testing.T) {
 
 func TestTrashRestoreAllButtonRestoresEveryEntity(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	task := h.addTask("全部恢复任务")
 	project := h.createProject("全部恢复项目")
 	projectTask := h.createTaskIn(core.TaskParent{Type: core.ParentProject, ID: project.ID}, "全部恢复项目任务")

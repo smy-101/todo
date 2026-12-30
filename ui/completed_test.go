@@ -9,6 +9,7 @@ import (
 
 func TestCompletedViewGroupsByCompletionWeekViaCtrl7AndWeekStart(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	h.completeOn(time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC), "上周完成")
 	h.completeOn(time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC), "周一完成")
 	h.completeOn(time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC), "跨年三十")

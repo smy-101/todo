@@ -36,6 +36,18 @@ const (
 // default). Overdue Tasks come first in their own section instead of staying
 // in their day; days with no Tasks are left out.
 func (s *Service) ThisWeek(ctx context.Context) ([]TaskSection, error) {
+	return s.thisWeek(ctx, false)
+}
+
+// ThisWeekWithCompleted lists This Week's Tasks with completed ones
+// included. A completed Task stays in its day's section (it is never
+// Overdue), so a list can keep a row in place while hiding or showing
+// completed Tasks.
+func (s *Service) ThisWeekWithCompleted(ctx context.Context) ([]TaskSection, error) {
+	return s.thisWeek(ctx, true)
+}
+
+func (s *Service) thisWeek(ctx context.Context, includeCompleted bool) ([]TaskSection, error) {
 	weekStart, err := s.weekStart(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("core: list this week: %w", err)
@@ -49,7 +61,7 @@ func (s *Service) ThisWeek(ctx context.Context) ([]TaskSection, error) {
 	end := start.AddDate(0, 0, 6)
 	startStr, endStr := start.Format(dateLayout), end.Format(dateLayout)
 
-	tasks, err := s.store.UnfinishedTasks(ctx)
+	tasks, err := s.viewSourceTasks(ctx, includeCompleted)
 	if err != nil {
 		return nil, fmt.Errorf("core: list this week: %w", err)
 	}
@@ -84,6 +96,16 @@ func (s *Service) ThisWeek(ctx context.Context) ([]TaskSection, error) {
 // start) that intersect the month. Overdue Tasks come first in their own
 // section instead of staying in their week; weeks with no Tasks are left out.
 func (s *Service) ThisMonth(ctx context.Context) ([]TaskSection, error) {
+	return s.thisMonth(ctx, false)
+}
+
+// ThisMonthWithCompleted lists This Month's Tasks with completed ones
+// included; a completed Task stays in its week's section.
+func (s *Service) ThisMonthWithCompleted(ctx context.Context) ([]TaskSection, error) {
+	return s.thisMonth(ctx, true)
+}
+
+func (s *Service) thisMonth(ctx context.Context, includeCompleted bool) ([]TaskSection, error) {
 	weekStart, err := s.weekStart(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("core: list this month: %w", err)
@@ -97,7 +119,7 @@ func (s *Service) ThisMonth(ctx context.Context) ([]TaskSection, error) {
 	monthEnd := monthStart.AddDate(0, 1, -1)
 	monthStartStr, monthEndStr := monthStart.Format(dateLayout), monthEnd.Format(dateLayout)
 
-	tasks, err := s.store.UnfinishedTasks(ctx)
+	tasks, err := s.viewSourceTasks(ctx, includeCompleted)
 	if err != nil {
 		return nil, fmt.Errorf("core: list this month: %w", err)
 	}
@@ -146,7 +168,16 @@ func (s *Service) ThisMonth(ctx context.Context) ([]TaskSection, error) {
 // Project or Task) but have no Planned Date. Unparented Tasks still belong
 // to Inbox and are left out.
 func (s *Service) Anytime(ctx context.Context) ([]Task, error) {
-	tasks, err := s.store.UnfinishedTasks(ctx)
+	return s.anytime(ctx, false)
+}
+
+// AnytimeWithCompleted lists Anytime's Tasks with completed ones included.
+func (s *Service) AnytimeWithCompleted(ctx context.Context) ([]Task, error) {
+	return s.anytime(ctx, true)
+}
+
+func (s *Service) anytime(ctx context.Context, includeCompleted bool) ([]Task, error) {
+	tasks, err := s.viewSourceTasks(ctx, includeCompleted)
 	if err != nil {
 		return nil, fmt.Errorf("core: list anytime: %w", err)
 	}
@@ -166,8 +197,18 @@ func (s *Service) Anytime(ctx context.Context) ([]Task, error) {
 // then in Order, and each section's Start and End are the first and the
 // last day of its month; a month with no Tasks is left out.
 func (s *Service) Upcoming(ctx context.Context) ([]TaskSection, error) {
+	return s.upcoming(ctx, false)
+}
+
+// UpcomingWithCompleted lists Upcoming's Tasks with completed ones included,
+// so a list can show a completed Task that was planned ahead.
+func (s *Service) UpcomingWithCompleted(ctx context.Context) ([]TaskSection, error) {
+	return s.upcoming(ctx, true)
+}
+
+func (s *Service) upcoming(ctx context.Context, includeCompleted bool) ([]TaskSection, error) {
 	todayStr := s.today()
-	tasks, err := s.store.UnfinishedTasks(ctx)
+	tasks, err := s.viewSourceTasks(ctx, includeCompleted)
 	if err != nil {
 		return nil, fmt.Errorf("core: list upcoming: %w", err)
 	}
@@ -303,6 +344,15 @@ func (s *Service) RolloverOverdue(ctx context.Context, period RolloverPeriod) ([
 		updated = append(updated, task)
 	}
 	return updated, nil
+}
+
+// viewSourceTasks reads the Tasks a dated View filters: the unfinished ones,
+// or every live Task when the View lists completed ones too.
+func (s *Service) viewSourceTasks(ctx context.Context, includeCompleted bool) ([]Task, error) {
+	if includeCompleted {
+		return s.store.AllTasks(ctx)
+	}
+	return s.store.UnfinishedTasks(ctx)
 }
 
 // weekStart reads the configured week start day.

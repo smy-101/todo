@@ -20,10 +20,15 @@ import (
 type Service interface {
 	InboxWithCompleted(ctx context.Context) ([]core.Task, error)
 	Today(ctx context.Context) ([]core.Task, error)
+	TodayWithCompleted(ctx context.Context) ([]core.Task, error)
 	ThisWeek(ctx context.Context) ([]core.TaskSection, error)
+	ThisWeekWithCompleted(ctx context.Context) ([]core.TaskSection, error)
 	ThisMonth(ctx context.Context) ([]core.TaskSection, error)
+	ThisMonthWithCompleted(ctx context.Context) ([]core.TaskSection, error)
 	Anytime(ctx context.Context) ([]core.Task, error)
+	AnytimeWithCompleted(ctx context.Context) ([]core.Task, error)
 	Upcoming(ctx context.Context) ([]core.TaskSection, error)
+	UpcomingWithCompleted(ctx context.Context) ([]core.TaskSection, error)
 	CompletedByWeek(ctx context.Context) ([]core.TaskSection, error)
 	SearchTasks(ctx context.Context, tasks []core.Task, query string) ([]core.Task, error)
 	WeeklyReview(ctx context.Context) (core.WeeklyReview, error)
@@ -34,6 +39,7 @@ type Service interface {
 	CreateTask(ctx context.Context, in core.NewTask) (core.Task, error)
 	UpdateTask(ctx context.Context, id string, patch core.TaskPatch) (core.Task, error)
 	CompleteTask(ctx context.Context, id string) (core.Task, error)
+	ReopenTask(ctx context.Context, id string) (core.Task, error)
 	DeleteTask(ctx context.Context, id string) (core.Task, error)
 	RestoreTask(ctx context.Context, id string) (core.Task, error)
 	PurgeTask(ctx context.Context, id string) error
@@ -48,6 +54,7 @@ type Service interface {
 	SetGlobalHotkey(ctx context.Context, accelerator string) (core.Settings, error)
 	SetAutostart(ctx context.Context, enabled bool) (core.Settings, error)
 	SetDeadlineNotify(ctx context.Context, enabled bool) (core.Settings, error)
+	SetSidebarViews(ctx context.Context, ids []string) (core.Settings, error)
 	DueDeadlineNotifications(ctx context.Context) ([]core.Task, error)
 	Backup(ctx context.Context, w io.Writer) error
 	CopyDataTo(ctx context.Context, dir string) error
@@ -118,12 +125,17 @@ var viewKeys = [...]mui.Key{
 	mui.Key1, mui.Key2, mui.Key3, mui.Key4, mui.Key5, mui.Key6, mui.Key7,
 }
 
-// fixedViews are the sidebar's fixed Views in order, with their icon and
-// the shortcut that opens them.
-var fixedViews = [...]struct {
+// fixedView is one of the app's fixed Views: its id, name, the shortcut
+// that opens it and its icon.
+type fixedView struct {
 	id, label, shortcut string
 	icon                *mui.SVG
-}{
+}
+
+// fixedViews are every View the sidebar can show, in the order it lists
+// them. Inbox, Today and Upcoming show by default; the others are added
+// from the 自定义视图 dialog.
+var fixedViews = [...]fixedView{
 	{viewInbox, "收件箱", "Ctrl+1", inboxIcon},
 	{viewToday, "今天", "Ctrl+2", todayIcon},
 	{viewWeek, "本周", "Ctrl+3", weekIcon},
@@ -133,6 +145,15 @@ var fixedViews = [...]struct {
 	{viewReview, "周回顾", "", reviewIcon},
 	{viewCompleted, "已完成", "Ctrl+7", completedIcon},
 	{viewTrash, "回收站", "", trashIcon},
+}
+
+func fixedViewByID(id string) (fixedView, bool) {
+	for _, v := range fixedViews {
+		if v.id == id {
+			return v, true
+		}
+	}
+	return fixedView{}, false
 }
 
 var viewIDs = [...]string{
@@ -180,7 +201,23 @@ var (
 	fieldLabelStyle       = s.Of(s.FontSize(fontSmall), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 	emptyStyle            = s.Of(s.FontSize(fontSmall), s.TextColor(s.Palette.TextMuted), s.Padding(space3))
 	listStyle             = s.Of(s.Grow(1), s.Height(0), s.MinHeight(120))
-	rowStyle              = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Padding(space1, space2), s.Radius(radiusRow))
+	rowStyle              = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Padding(space1+2, space2), s.Radius(radiusRow))
+	// rowControlStyle is the 24 by 24 hit box of the controls before a
+	// Task's title: the drag handle, the check box and the Subtask fold.
+	rowControlStyle = s.Of(
+		s.Width(sizeRowControl),
+		s.Height(sizeRowControl),
+		s.NoShrink(true),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Radius(radiusChip),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+	)
+	// rowControlsStyle groups the three controls so that their hit boxes
+	// touch, with no gap between them.
+	rowControlsStyle = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.NoShrink(true))
+	// emptyStateStyle holds the hint and 新建任务 button an empty list shows.
+	emptyStateStyle = s.Of(s.Width(s.Fill), s.Gap(space2))
 	// taskRowStyle fills the row, so that its chips and actions line up at
 	// the row's end, away from where a click on the row's middle lands.
 	taskRowStyle  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Width(s.Fill))
@@ -188,10 +225,23 @@ var (
 		s.Direction(s.Horizontal),
 		s.Align(s.Center),
 		s.Gap(space2),
-		s.Padding(space1, space2),
+		s.Padding(space1+2, space2),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
 		s.Radius(radiusRow),
+	)
+	// emptyActionStyle is the 新建任务 button an empty list shows: a quiet
+	// bordered button, so it reads as a button without taking the accent.
+	emptyActionStyle = s.Of(
+		quietButtonStyle,
+		s.Height(32),
+		s.Padding(0, space3),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Radius(radiusControl),
+		s.FontSize(fontSmall),
+		s.TextColor(s.Palette.Text),
+		s.Align(s.Start),
 	)
 	// iconButtonStyle is a square button holding one icon or one sign, such
 	// as the page header's search and more buttons.
@@ -232,17 +282,26 @@ var (
 // sizeIconButton is the side of an icon button.
 const sizeIconButton float32 = 32
 
+// sizeRowControl is the side of a 24 by 24 hit box around a Task row's
+// controls.
+const sizeRowControl float32 = 24
+
 // App is the window's model: UI state in signals and every write going
 // through core. It holds no business rules of its own.
 type App struct {
 	svc Service
 
-	tasks            *mui.Signal[[]core.Task]
-	sections         *mui.Signal[[]core.TaskSection]
-	review           *mui.Signal[core.WeeklyReview]
-	projects         *mui.Signal[[]core.Project]
-	selected         *mui.Signal[string]
-	showCompleted    *mui.Signal[bool]
+	tasks         *mui.Signal[[]core.Task]
+	sections      *mui.Signal[[]core.TaskSection]
+	review        *mui.Signal[core.WeeklyReview]
+	projects      *mui.Signal[[]core.Project]
+	selected      *mui.Signal[string]
+	showCompleted *mui.Signal[bool]
+	// sidebarViews are the ids of the fixed Views the sidebar shows, in
+	// sidebar order; viewToggles holds the 自定义视图 dialog's check boxes.
+	sidebarViews     *mui.Signal[[]string]
+	customViewsOpen  *mui.Signal[bool]
+	viewToggles      map[string]*mui.Signal[bool]
 	detailsOpen      *mui.Signal[bool]
 	creating         *mui.Signal[bool]
 	draft            *mui.Signal[string]
@@ -435,6 +494,9 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 		selectedProjectGoal:   mui.NewSignal(""),
 		selected:              mui.NewSignal(""),
 		showCompleted:         mui.NewSignal(true),
+		sidebarViews:          mui.NewSignalFunc(slices.Clone(settings.SidebarViews), slices.Equal),
+		customViewsOpen:       mui.NewSignal(false),
+		viewToggles:           map[string]*mui.Signal[bool]{},
 		detailsOpen:           mui.NewSignal(true),
 		creating:              mui.NewSignal(false),
 		draft:                 mui.NewSignal(""),
@@ -473,6 +535,9 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 	}
 	for i := range a.repeatWeekdays {
 		a.repeatWeekdays[i] = mui.NewSignal(false)
+	}
+	for _, v := range fixedViews {
+		a.viewToggles[v.id] = mui.NewSignal(slices.Contains(settings.SidebarViews, v.id))
 	}
 	// The sidebar counts the Inbox already loaded, and reads the other Views.
 	a.refreshCounts(viewInbox, tasks, nil)
@@ -514,6 +579,7 @@ func (a *App) View() {
 		a.attachmentDialogs()
 		a.noticeDialog()
 		a.goalFormDialog()
+		a.customViewsDialog()
 		a.settingsDialog()
 		a.relocateDialog()
 		a.shortcutsDialog()
@@ -576,10 +642,19 @@ func (a *App) selectView(id string) {
 
 func (a *App) sidebarPane() {
 	mui.Sidebar(a.view, func() {
-		mui.SidebarSection("视图", nil, func() {
-			for _, v := range fixedViews {
-				a.viewItem(v.id, v.icon, v.label, v.shortcut)
-			}
+		views := mui.NewMemoFunc(func() []string { return a.sidebarViews.Get() }, slices.Equal)
+		mui.SidebarSectionWith("视图", nil, mui.SidebarSectionOptions{
+			Action: &mui.SidebarAction{
+				Icon:    plusIcon,
+				Label:   "自定义视图",
+				OnClick: a.openCustomViews,
+			},
+		}, func() {
+			mui.For(views, func(id string) string { return id }, func(id string) {
+				if v, ok := fixedViewByID(id); ok {
+					a.viewItem(v.id, v.icon, v.label, v.shortcut)
+				}
+			})
 		})
 		mui.SidebarSectionWith("目标", nil, mui.SidebarSectionOptions{
 			Action: &mui.SidebarAction{
@@ -759,6 +834,14 @@ func countSections(sections []core.TaskSection) int {
 	return n
 }
 
+func countAllSections(sections []core.TaskSection) int {
+	n := 0
+	for _, section := range sections {
+		n += len(section.Tasks)
+	}
+	return n
+}
+
 func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 	mui.Column().Style(listPaneStyle).Children(func() {
 		a.pageHeader()
@@ -775,6 +858,42 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 					return nil
 				}, slices.Equal)
 				mui.For(goalIDs, func(id string) string { return id }, a.goalDetail)
+				// The empty state and the inline draft row sit above the list,
+				// in the flow, so neither can overlap the first Task's row.
+				mui.Show(func() bool { return len(rows.Get()) == 0 && !a.creating.Get() }, func() {
+					mui.Column().Style(emptyStateStyle).Children(func() {
+						mui.Text(func() string { return a.emptyListText() }).Style(emptyStyle)
+						// Where a Task can be created, the empty state offers the
+						// button too, not just the key.
+						mui.Show(func() bool { return canCreateIn(a.view.Get()) }, func() {
+							mui.Button("新建任务").OnClick(a.startCreating).Style(emptyActionStyle)
+						})
+					})
+				})
+				mui.Show(a.creating, func() {
+					mui.Row().Style(draftRowStyle).Children(func() {
+						// The same three control slots as a Task row, so the typed
+						// title lines up with the titles below it.
+						mui.Box().Style(s.Width(sizeRowControl), s.Height(sizeRowControl), s.NoShrink(true))
+						mui.Box().Style(rowControlStyle).Children(func() {
+							mui.Box().Style(
+								s.Width(16),
+								s.Height(16),
+								s.Radius(8),
+								s.BorderWidth(1.5),
+								s.BorderColor(s.Palette.Border),
+							)
+						})
+						mui.Box().Style(s.Width(sizeRowControl), s.Height(sizeRowControl), s.NoShrink(true))
+						mui.TextInput(a.draft).
+							Placeholder("新任务标题").
+							OnSubmit(a.commitDraft).
+							OnFocusLeave(a.commitDraft).
+							Label("新任务标题").
+							AutoFocus().
+							Style(s.Grow(1))
+					})
+				})
 				list := mui.List(rows, func(item taskRowItem) string { return item.key() }, a.taskRow).
 					Select(a.selected).
 					RowLabel(func(item taskRowItem) string {
@@ -794,14 +913,6 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 					SelectionColor(colorAccentSoft).
 					Label("任务列表").
 					Style(listStyle)
-				list.Children(func() {
-					mui.Text(func() string { return a.emptyListText() }).Style(emptyStyle)
-					// Where a Task can be created, the empty state offers the
-					// button too, not just the key.
-					mui.Show(func() bool { return canCreateIn(a.view.Get()) }, func() {
-						mui.Button("新建任务").OnClick(a.startCreating).Style(quietButtonStyle, s.Align(s.Start))
-					})
-				})
 				// Enter creates a new row even while the list has focus; OnActivate is
 				// left to the double-click that edits the title in place.
 				list.OnKey(func(ev mui.KeyEvent) bool {
@@ -812,17 +923,6 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 					return false
 				})
 				a.list = list
-				mui.Show(a.creating, func() {
-					mui.Row().Style(draftRowStyle).Children(func() {
-						mui.TextInput(a.draft).
-							Placeholder("新任务标题").
-							OnSubmit(a.commitDraft).
-							OnFocusLeave(a.commitDraft).
-							Label("新任务标题").
-							AutoFocus().
-							Style(s.Grow(1))
-					})
-				})
 			})
 		})
 	})
@@ -962,7 +1062,7 @@ func (a *App) summaryParts() []summaryPart {
 	case viewWeek, viewMonth, viewUpcoming:
 		countTasks(flattenSections(a.sections.Get()))
 	case viewCompleted:
-		if n := countSections(a.sections.Get()); n > 0 {
+		if n := countAllSections(a.sections.Get()); n > 0 {
 			parts = append(parts, summaryPart{text: fmt.Sprintf("%d 项", n)})
 		}
 	default:
@@ -1006,7 +1106,7 @@ func (a *App) moreMenu() {
 				}
 				return
 			}
-			if view != viewReview {
+			if view != viewReview && view != viewCompleted {
 				m.Item("显示已完成").Checked(a.showCompleted.Peek()).OnClick(func() {
 					a.showCompleted.Set(!a.showCompleted.Peek())
 				})
@@ -1341,7 +1441,15 @@ func (a *App) createSubtask(parentID string, draft *mui.Signal[string]) {
 }
 
 func (a *App) completeSelected() {
-	a.completeTask(a.selected.Peek())
+	id := a.selected.Peek()
+	if id == "" {
+		return
+	}
+	if task, ok := a.taskByID(id); ok && task.CompletedAt != nil {
+		a.reopenTask(id)
+		return
+	}
+	a.completeTask(id)
 }
 
 func (a *App) deleteSelected() {
@@ -1448,22 +1556,22 @@ func (a *App) viewTasks(id string) ([]core.Task, []core.TaskSection, error) {
 	ctx := context.Background()
 	switch id {
 	case viewToday:
-		tasks, err := a.svc.Today(ctx)
+		tasks, err := a.svc.TodayWithCompleted(ctx)
 		return tasks, nil, err
 	case viewWeek:
-		sections, err := a.svc.ThisWeek(ctx)
+		sections, err := a.svc.ThisWeekWithCompleted(ctx)
 		return flattenSections(sections), sections, err
 	case viewMonth:
-		sections, err := a.svc.ThisMonth(ctx)
+		sections, err := a.svc.ThisMonthWithCompleted(ctx)
 		return flattenSections(sections), sections, err
 	case viewUpcoming:
-		sections, err := a.svc.Upcoming(ctx)
+		sections, err := a.svc.UpcomingWithCompleted(ctx)
 		return flattenSections(sections), sections, err
 	case viewCompleted:
 		sections, err := a.svc.CompletedByWeek(ctx)
 		return flattenSections(sections), sections, err
 	case viewAnytime:
-		tasks, err := a.svc.Anytime(ctx)
+		tasks, err := a.svc.AnytimeWithCompleted(ctx)
 		return tasks, nil, err
 	case viewInbox:
 		tasks, err := a.svc.InboxWithCompleted(ctx)
@@ -1483,10 +1591,8 @@ func (a *App) viewTasks(id string) ([]core.Task, []core.TaskSection, error) {
 
 func (a *App) viewHeading() string {
 	view := a.view.Get()
-	for _, v := range fixedViews {
-		if v.id == view {
-			return v.label
-		}
+	if v, ok := fixedViewByID(view); ok {
+		return v.label
 	}
 	if projectID, ok := projectIDFromView(view); ok {
 		for _, project := range a.projects.Get() {

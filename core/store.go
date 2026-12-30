@@ -13,6 +13,7 @@ const (
 	OpCreate   OutboxOp = "create"
 	OpUpdate   OutboxOp = "update"
 	OpComplete OutboxOp = "complete"
+	OpReopen   OutboxOp = "reopen"
 	OpDelete   OutboxOp = "delete"
 	OpRestore  OutboxOp = "restore"
 	OpPurge    OutboxOp = "purge"
@@ -36,7 +37,9 @@ type Store interface {
 	InboxTasks(ctx context.Context) ([]Task, error)
 	InboxAllTasks(ctx context.Context) ([]Task, error)
 	TodayTasks(ctx context.Context, today string) ([]Task, error)
+	TodayAllTasks(ctx context.Context, today string) ([]Task, error)
 	UnfinishedTasks(ctx context.Context) ([]Task, error)
+	AllTasks(ctx context.Context) ([]Task, error)
 	CompletedTasks(ctx context.Context) ([]Task, error)
 	TrashTasks(ctx context.Context) ([]Task, error)
 

@@ -266,6 +266,12 @@ func TestCompletingRecurringTaskInTodayShowsNextAndRescheduleOnlyTouchesIt(t *te
 		t.Errorf("completed instance rule/series = %q / %q, want FREQ=DAILY and %q", completed.RepeatRule, completed.SeriesID, next.SeriesID)
 	}
 
+	// Hide the completed instance so the click picks the next one; 显示已完成
+	// off leaves Today with the next instance alone.
+	h.chooseMore("显示已完成")
+	if h.tt.HasText("写日记") && h.tt.HasText("计划 12-28") {
+		t.Errorf("completed instance still shown after hiding completed; texts %q", h.tt.Texts())
+	}
 	// Reschedule only this instance; the rule and the completed instance stay.
 	if err := h.tt.Click("写日记"); err != nil {
 		t.Fatalf("select next instance: %v", err)

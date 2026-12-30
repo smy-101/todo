@@ -234,6 +234,11 @@ func newSampleHarness(t *testing.T) *harness {
 	if _, err := h.svc.AddAttachment(ctx, mail.ID, core.NewAttachment{Path: src}); err != nil {
 		t.Fatalf("add attachment: %v", err)
 	}
+	// The screenshots show every View in the sidebar, not just the default
+	// three, so the sample data of each View is reachable from it.
+	if _, err := h.svc.SetSidebarViews(ctx, allViewIDs); err != nil {
+		t.Fatalf("set sidebar views: %v", err)
+	}
 	h.restart()
 	return h
 }

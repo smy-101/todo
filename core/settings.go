@@ -30,11 +30,25 @@ const (
 	// deadlineNotifySettingKey is the setting row holding whether the morning
 	// Deadline notification is on, as "1" or "0".
 	deadlineNotifySettingKey = "deadline_notify"
+	// sidebarViewsSettingKey is the setting row holding the ids of the Views
+	// the sidebar shows, comma-separated.
+	sidebarViewsSettingKey = "sidebar_views"
 )
 
 // DefaultGlobalHotkey is the global shortcut a fresh install binds to Quick
 // Capture.
 const DefaultGlobalHotkey = "Alt+Space"
+
+// DefaultSidebarViews are the Views the sidebar shows before the user
+// customizes it: Inbox, Today and Upcoming. Every other View can be added
+// from the sidebar's 自定义视图 dialog.
+var DefaultSidebarViews = []string{"inbox", "today", "upcoming"}
+
+// sidebarViewOrder is the order Views appear in the sidebar, whatever order
+// the setting names them in. It is the same order ui's fixed Views use.
+var sidebarViewOrder = []string{
+	"inbox", "today", "week", "month", "upcoming", "anytime", "review", "completed", "trash",
+}
 
 // Weekday returns the time.Weekday the setting names. An unknown value is
 // treated as Monday, the default.
@@ -85,6 +99,10 @@ type Settings struct {
 	// DeadlineNotify says a system notification goes out on the morning of a
 	// Task's Deadline. The default is on.
 	DeadlineNotify bool
+	// SidebarViews are the ids of the Views the sidebar shows, in the order
+	// the sidebar lists them: Inbox, Today and Upcoming by default, others
+	// added or removed by the user.
+	SidebarViews []string
 }
 
 // defaultSettings is what a fresh install starts from: weeks begin on Monday,
@@ -96,7 +114,39 @@ func defaultSettings() Settings {
 		GlobalHotkey:   DefaultGlobalHotkey,
 		Autostart:      true,
 		DeadlineNotify: true,
+		SidebarViews:   append([]string(nil), DefaultSidebarViews...),
 	}
+}
+
+// NormalizeSidebarViews checks that ids name known Views and returns them
+// without duplicates, in sidebar order. An empty list or an unknown id is
+// refused with ErrInvalidSidebarViews.
+func NormalizeSidebarViews(ids []string) ([]string, error) {
+	selected := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		known := false
+		for _, candidate := range sidebarViewOrder {
+			if id == candidate {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return nil, fmt.Errorf("%w: %q", ErrInvalidSidebarViews, raw)
+		}
+		selected[id] = true
+	}
+	if len(selected) == 0 {
+		return nil, fmt.Errorf("%w: no view chosen", ErrInvalidSidebarViews)
+	}
+	out := make([]string, 0, len(selected))
+	for _, id := range sidebarViewOrder {
+		if selected[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // Settings returns the user's settings, with defaults filled in. A setting
@@ -132,6 +182,17 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 		return Settings{}, fmt.Errorf("core: read settings: %w", err)
 	}
 	settings.DeadlineNotify = deadlineNotify
+	rawSidebarViews, err := s.store.GetSetting(ctx, sidebarViewsSettingKey)
+	if err != nil {
+		return Settings{}, fmt.Errorf("core: read settings: %w", err)
+	}
+	if rawSidebarViews != "" {
+		// A stored value the app cannot read falls back to the default, as
+		// every other setting does.
+		if views, parseErr := NormalizeSidebarViews(strings.Split(rawSidebarViews, ",")); parseErr == nil {
+			settings.SidebarViews = views
+		}
+	}
 	return settings, nil
 }
 
@@ -144,6 +205,20 @@ func (s *Service) SetWeekStart(ctx context.Context, weekStart WeekStart) (Settin
 	}
 	if err := s.store.SetSetting(ctx, weekStartSettingKey, string(parsed)); err != nil {
 		return Settings{}, fmt.Errorf("core: set week start: %w", err)
+	}
+	return s.Settings(ctx)
+}
+
+// SetSidebarViews changes which Views the sidebar shows, in sidebar order,
+// and persists it. Unknown ids or an empty list are refused with
+// ErrInvalidSidebarViews.
+func (s *Service) SetSidebarViews(ctx context.Context, ids []string) (Settings, error) {
+	views, err := NormalizeSidebarViews(ids)
+	if err != nil {
+		return Settings{}, fmt.Errorf("core: set sidebar views: %w", err)
+	}
+	if err := s.store.SetSetting(ctx, sidebarViewsSettingKey, strings.Join(views, ",")); err != nil {
+		return Settings{}, fmt.Errorf("core: set sidebar views: %w", err)
 	}
 	return s.Settings(ctx)
 }

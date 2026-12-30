@@ -12,10 +12,10 @@ type shortcutHelpEntry struct {
 
 var shortcutHelpEntries = []shortcutHelpEntry{
 	{Keys: "Enter", Action: "新建任务"},
-	{Keys: "Space", Action: "完成选中任务"},
+	{Keys: "Space", Action: "完成 / 取消完成选中任务"},
 	{Keys: "Ctrl+E", Action: "编辑选中任务标题"},
 	{Keys: "Delete", Action: "软删除选中任务"},
-	{Keys: "Ctrl+1…7", Action: "切换固定视图"},
+	{Keys: "Ctrl+1…7", Action: "切换视图（视图可在侧栏自定义）"},
 	{Keys: "Ctrl+1", Action: "收件箱"},
 	{Keys: "Ctrl+2", Action: "今天"},
 	{Keys: "Ctrl+3", Action: "本周"},

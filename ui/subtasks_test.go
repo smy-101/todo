@@ -9,7 +9,7 @@ import (
 	"todo/core"
 )
 
-func TestCheckBoxCompletesTheTaskAndStaysChecked(t *testing.T) {
+func TestCheckBoxCompletesTheTaskAndUnchecksToReopen(t *testing.T) {
 	h := newHarness(t)
 	h.addTask("买牛奶")
 
@@ -36,17 +36,81 @@ func TestCheckBoxCompletesTheTaskAndStaysChecked(t *testing.T) {
 	}
 	h.toastGone()
 
-	// A click on the filled box does not reopen the Task: v1 has no
-	// reopening, and the box stays as it was.
+	// A click on the filled box clears the completion: the Task is unfinished
+	// again, back in the Inbox, and the box reads unchecked.
+	clickControl(t, h.tt, mui.RoleCheckBox, "完成：买牛奶")
+	if got := titles(h.completed()); len(got) != 0 {
+		t.Errorf("completed after clicking the filled box = %v, want empty", got)
+	}
+	if got, want := titles(h.inbox()), []string{"买牛奶"}; !slices.Equal(got, want) {
+		t.Errorf("inbox after clicking the filled box = %v, want %v", got, want)
+	}
+	if !h.tt.HasExactText("已取消完成：买牛奶") {
+		t.Errorf("reopen toast missing; texts %q", h.tt.Texts())
+	}
+	if info, ok := h.tt.AccessByRole(mui.RoleCheckBox, "完成：买牛奶"); !ok || info.Checked {
+		t.Errorf("check box after clicking it again = %+v, %v; want unchecked", info, ok)
+	}
+	h.toastGone()
+
+	// Space on a completed Task reopens it too.
+	h.tt.Key(0, mui.KeySpace)
+	if len(h.completed()) != 0 {
+		t.Fatalf("task completed by Space, want unchanged")
+	}
 	clickControl(t, h.tt, mui.RoleCheckBox, "完成：买牛奶")
 	if got, want := titles(h.completed()), []string{"买牛奶"}; !slices.Equal(got, want) {
-		t.Errorf("completed after clicking the filled box = %v, want %v", got, want)
+		t.Fatalf("completed = %v, want %v", got, want)
 	}
-	if inbox := h.inbox(); len(inbox) != 0 {
-		t.Errorf("inbox after clicking the filled box = %v, want empty", titles(inbox))
+	if err := h.tt.Click("买牛奶"); err != nil {
+		t.Fatalf("select the completed task: %v", err)
 	}
-	if info, ok := h.tt.AccessByRole(mui.RoleCheckBox, "完成：买牛奶"); !ok || !info.Checked {
-		t.Errorf("check box after clicking it again = %+v, %v; want still checked", info, ok)
+	h.tt.Key(0, mui.KeySpace)
+	if got := titles(h.completed()); len(got) != 0 {
+		t.Errorf("completed after Space = %v, want empty", got)
+	}
+	if got, want := titles(h.inbox()), []string{"买牛奶"}; !slices.Equal(got, want) {
+		t.Errorf("inbox after Space reopen = %v, want %v", got, want)
+	}
+	h.noUntracked()
+}
+
+// TestCompletedSubtaskCanBeUnchecked: a Subtask's filled box reopens it too,
+// in the Inbox tree and in the details panel's Subtask list.
+func TestCompletedSubtaskCanBeUnchecked(t *testing.T) {
+	h := newHarness(t)
+	parent := h.addTask("整理照片")
+	child := h.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: parent.ID}, "挑出模糊的")
+	h.restart()
+
+	clickControl(t, h.tt, mui.RoleCheckBox, "完成：挑出模糊的")
+	if got := h.stored(child.ID); got.CompletedAt == nil {
+		t.Fatalf("child was not completed")
+	}
+	clickControl(t, h.tt, mui.RoleCheckBox, "完成：挑出模糊的")
+	if got := h.stored(child.ID); got.CompletedAt != nil {
+		t.Fatalf("child still completed after unchecking; completed_at = %v", got.CompletedAt)
+	}
+	if info, ok := h.tt.AccessByRole(mui.RoleCheckBox, "完成：挑出模糊的"); !ok || info.Checked {
+		t.Errorf("child's check box = %+v, %v; want unchecked", info, ok)
+	}
+	h.noUntracked()
+
+	// The details panel's Subtask row toggles completion the same way.
+	if err := h.tt.Click("整理照片"); err != nil {
+		t.Fatalf("select the parent: %v", err)
+	}
+	clickControl(t, h.tt, mui.RoleCheckBox, "完成：挑出模糊的")
+	if got := h.stored(child.ID); got.CompletedAt == nil {
+		t.Fatalf("child was not completed from the details panel")
+	}
+	clickControl(t, h.tt, mui.RoleCheckBox, "完成：挑出模糊的")
+	if got := h.stored(child.ID); got.CompletedAt != nil {
+		t.Fatalf("child still completed after unchecking in the details panel")
+	}
+	h.restart()
+	if got := h.stored(child.ID); got.CompletedAt != nil {
+		t.Errorf("reopened Subtask came back completed after restart; completed_at = %v", got.CompletedAt)
 	}
 	h.noUntracked()
 }
@@ -128,7 +192,7 @@ func TestDetailsPanelListsSubtasksAndNamesTheParentTask(t *testing.T) {
 	}
 	// The parent's panel lists its Subtasks (once in the list's row and its
 	// title, once in the panel); a Task without shows it has none.
-	if got := exactCount(h.tt, "挑出模糊的"); got != 3 {
+	if got := exactCount(h.tt, "挑出模糊的"); got != 2 {
 		t.Errorf("挑出模糊的 texts = %d, want the list's and the details panel's; texts %q", got, h.tt.Texts())
 	}
 	if h.tt.HasExactText("还没有子任务") {
@@ -166,8 +230,8 @@ func TestDetailsPanelListsSubtasksAndNamesTheParentTask(t *testing.T) {
 	if !h.tt.HasExactText("所属任务") {
 		t.Errorf("a Subtask's panel does not name its parent; texts %q", h.tt.Texts())
 	}
-	if got := exactCount(h.tt, "按年份归档"); got != 2 {
-		t.Errorf("按年份归档 texts = %d, want the list's row and title alone; texts %q", got, h.tt.Texts())
+	if got := exactCount(h.tt, "按年份归档"); got != 1 {
+		t.Errorf("按年份归档 texts = %d, want the list's title alone; texts %q", got, h.tt.Texts())
 	}
 	if !h.tt.HasExactText("还没有子任务") {
 		t.Errorf("a Subtask without Subtasks does not say so; texts %q", h.tt.Texts())
@@ -243,8 +307,8 @@ func TestSubtaskRowsNameTheirParentInTheFlatViews(t *testing.T) {
 	inboxParent, _ := h.taskByTitle("收件箱任务")
 	h.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: inboxParent.ID}, "收件箱子任务")
 	h.restart()
-	if got := exactCount(h.tt, "收件箱任务"); got != 2 {
-		t.Errorf("收件箱任务 texts = %d, want the row's label and title alone, no chip under it; texts %q", got, h.tt.Texts())
+	if got := exactCount(h.tt, "收件箱任务"); got != 1 {
+		t.Errorf("收件箱任务 texts = %d, want the row's title alone, no chip under it; texts %q", got, h.tt.Texts())
 	}
 	h.noUntracked()
 }

@@ -111,6 +111,29 @@ func (a *App) sectionRows(view string, sections []core.TaskSection) []taskRowIte
 	return out
 }
 
+// filterSectionsCompleted keeps only unfinished Tasks while showCompleted is
+// false, dropping sections left without any Task.
+func filterSectionsCompleted(sections []core.TaskSection, showCompleted bool) []core.TaskSection {
+	if showCompleted {
+		return sections
+	}
+	out := make([]core.TaskSection, 0, len(sections))
+	for _, section := range sections {
+		tasks := make([]core.Task, 0, len(section.Tasks))
+		for _, task := range section.Tasks {
+			if task.CompletedAt == nil {
+				tasks = append(tasks, task)
+			}
+		}
+		if len(tasks) == 0 {
+			continue
+		}
+		section.Tasks = tasks
+		out = append(out, section)
+	}
+	return out
+}
+
 func sectionsEqual(a, b []core.TaskSection) bool {
 	if len(a) != len(b) {
 		return false

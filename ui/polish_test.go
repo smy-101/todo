@@ -137,6 +137,7 @@ func bareBadges(tt *mui.Tester) []string {
 // Danger, and none at zero; the counts follow a completion.
 func TestSidebarCountsUnfinishedTasksPerView(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	h.createDated("收件箱一", "", "")
 	h.createDated("收件箱二", "", "")
 	h.createDated("今天逾期", "2026-12-28", "")
@@ -625,6 +626,7 @@ func TestRescheduleToastNamesTheNewDate(t *testing.T) {
 // it in its tooltip, which assistive technology reads as its description.
 func TestSidebarItemsNameTheirShortcut(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	for label, shortcut := range map[string]string{
 		"收件箱": "Ctrl+1", "今天": "Ctrl+2", "本周": "Ctrl+3", "本月": "Ctrl+4", "未来": "Ctrl+5", "随时": "Ctrl+6", "已完成": "Ctrl+7",
 	} {
@@ -643,6 +645,7 @@ func TestSidebarItemsNameTheirShortcut(t *testing.T) {
 // write; a view switch alone, which reads none of them again, keeps them.
 func TestCountsRefreshAfterWritesNotViewSwitches(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	h.addTask("买牛奶")
 	if got, want := bareBadges(h.tt), []string{"1"}; !slices.Equal(got, want) {
 		t.Fatalf("badges at start = %v, want %v", got, want)
@@ -698,6 +701,7 @@ func nearHex(got [3]int, hex string) bool {
 // the sidebar's keys, assistive technology still reading it as selected.
 func TestSidebarChosenItemIsQuiet(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	// itemPixel samples the fill of the sidebar item labeled s, inside its
 	// end padding where nothing else paints.
 	itemPixel := func(label string) [3]int {

@@ -100,6 +100,7 @@ func TestCtrlEEditsSelectedTaskTitle(t *testing.T) {
 
 func TestSidebarDeleteGoalMovesGoalToTrash(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	h.createGoal(core.NewGoal{Title: "待删目标", TargetMonth: "2026-12"})
 	h.restart()
 

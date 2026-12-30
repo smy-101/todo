@@ -210,6 +210,22 @@ func (s *Store) TodayTasks(ctx context.Context, today string) ([]core.Task, erro
 	return scanTasks(rows)
 }
 
+// TodayAllTasks returns live Tasks whose Planned Date is no later than
+// today, completed ones included, in Order. Whether a Task is overdue and
+// how overdue Tasks sort are the core's rules.
+func (s *Store) TodayAllTasks(ctx context.Context, today string) ([]core.Task, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+taskColumns+` FROM task
+		 WHERE deleted = 0
+		   AND planned_date IS NOT NULL AND planned_date <= ?
+		 ORDER BY sort_order, created_at, id`, today)
+	if err != nil {
+		return nil, fmt.Errorf("store: query today all: %w", err)
+	}
+	defer rows.Close()
+	return scanTasks(rows)
+}
+
 // UnfinishedTasks returns every unfinished Task in Order. The core filters
 // it for rules such as which Tasks are overdue.
 func (s *Store) UnfinishedTasks(ctx context.Context) ([]core.Task, error) {
@@ -219,6 +235,20 @@ func (s *Store) UnfinishedTasks(ctx context.Context) ([]core.Task, error) {
 		 ORDER BY sort_order, created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: query unfinished: %w", err)
+	}
+	defer rows.Close()
+	return scanTasks(rows)
+}
+
+// AllTasks returns every live Task in Order, completed ones included. The
+// core filters it for the Views that show completed Tasks too.
+func (s *Store) AllTasks(ctx context.Context) ([]core.Task, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+taskColumns+` FROM task
+		 WHERE deleted = 0
+		 ORDER BY sort_order, created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: query all tasks: %w", err)
 	}
 	defer rows.Close()
 	return scanTasks(rows)

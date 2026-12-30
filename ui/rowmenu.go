@@ -27,6 +27,8 @@ func (a *App) taskRowMenu(item taskRowItem, m *mui.Menu) {
 			m.Item("改到今天").OnClick(func() { a.setDate(task.ID, datePlanned, a.svc.TodayDate()) })
 		}
 		m.Item("完成").Shortcut(0, mui.KeySpace).OnClick(func() { a.completeTask(task.ID) })
+	} else {
+		m.Item("取消完成").Shortcut(0, mui.KeySpace).OnClick(func() { a.reopenTask(task.ID) })
 	}
 	m.Submenu("计划日", func(m *mui.Menu) { a.dateShortcuts(m, task.ID, datePlanned) })
 	m.Submenu("截止日", func(m *mui.Menu) { a.dateShortcuts(m, task.ID, dateDeadline) })
@@ -53,6 +55,25 @@ func (a *App) completeTask(id string) {
 	a.toast("已完成：" + task.Title)
 	a.reload()
 	a.askCompleteProject(updated.ID)
+}
+
+// reopenTask clears a Task's completion, so a checked box can be unchecked
+// (Space on a completed Task does the same); the view reloads and a toast
+// says it is undone.
+func (a *App) reopenTask(id string) {
+	if id == "" {
+		return
+	}
+	task, ok := a.taskByID(id)
+	if !ok || task.CompletedAt == nil {
+		return
+	}
+	if _, err := a.svc.ReopenTask(context.Background(), id); err != nil {
+		log.Printf("ui: reopen task: %v", err)
+		return
+	}
+	a.toast("已取消完成：" + task.Title)
+	a.reload()
 }
 
 // deleteTask soft-deletes a Task; the toast's 撤销 restores it, as the

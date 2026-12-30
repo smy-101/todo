@@ -10,6 +10,10 @@
 一件可以完成的具体事情。可以属于一个 **Project**，也可以作为 **Subtask** 属于另一个 **Task**，也可以不属于任何容器。
 _Avoid_: 待办、todo、条目、item
 
+**Reopen（取消完成）**:
+把已完成的 **Task** 恢复为未完成，使它重新出现在按未完成筛选的 **View** 里。
+_Avoid_: 反勾选、uncheck、undo complete
+
 **Subtask（子任务）**:
 父级是一个 **Task** 的 **Task**；层级不限。
 _Avoid_: 子项、子条目、step、checklist item

@@ -55,6 +55,7 @@ func TestNewTaskButtonInTheHeaderCreatesInline(t *testing.T) {
 
 func TestEmptyStateOffersANewTaskButtonWhereATaskCanBeCreated(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 
 	// The empty state's button beside the hint that names the key.
 	if got := exactCount(h.tt, "新建任务"); got != 2 {
@@ -214,12 +215,12 @@ func TestUpcomingViewListsEverythingAfterTodayByMonth(t *testing.T) {
 	if got := exactCount(h.tt, "未来"); got != 2 {
 		t.Errorf("未来 texts = %d, want sidebar item and heading; texts %q", got, h.tt.Texts())
 	}
-	for _, title := range []string{"明天任务", "下周三去西湖", "一月十五", "二月三日"} {
+	for _, title := range []string{"明天任务", "完成的任务", "下周三去西湖", "一月十五", "二月三日"} {
 		if !h.tt.HasExactText(title) {
 			t.Errorf("Upcoming is missing %q; texts %q", title, h.tt.Texts())
 		}
 	}
-	for _, title := range []string{"今天任务", "昨天逾期", "收件箱任务", "完成的任务"} {
+	for _, title := range []string{"今天任务", "昨天逾期", "收件箱任务"} {
 		if h.tt.HasText(title) {
 			t.Errorf("Upcoming unexpectedly shows %q; texts %q", title, h.tt.Texts())
 		}
@@ -242,17 +243,17 @@ func TestUpcomingViewListsEverythingAfterTodayByMonth(t *testing.T) {
 	if items := h.moreMenuItems(); slices.Contains(items, "全部顺延") {
 		t.Errorf("Upcoming's more menu offers a Rollover, which is for Overdue Tasks of a period View: %v", items)
 	}
-	// The sidebar counts it (本周 and 本月 hold Today's three as well), and
-	// the other Views moved one key down.
-	if got, want := bareBadges(h.tt), []string{"1", "2", "3", "3", "4"}; !slices.Equal(got, want) {
-		t.Errorf("sidebar badges = %v, want %v (收件箱 1, 今天 2, 本周 3, 本月 3, 未来 4); texts %q", got, want, h.tt.Texts())
+	// The default sidebar counts Inbox, Today and Upcoming only.
+	if got, want := bareBadges(h.tt), []string{"1", "2", "4"}; !slices.Equal(got, want) {
+		t.Errorf("sidebar badges = %v, want %v (收件箱 1, 今天 2, 未来 4); texts %q", got, want, h.tt.Texts())
 	}
 	h.tt.Key(mui.Cmd, mui.Key6)
 	if !h.tt.HasText("随时没有任务") {
 		t.Errorf("Ctrl+6 is not Anytime; texts %q", h.tt.Texts())
 	}
 	h.tt.Key(mui.Cmd, mui.Key7)
-	if got := exactCount(h.tt, "已完成"); got != 2 || h.tt.HasExactText("明天任务") || !h.tt.HasExactText("完成的任务") {
+	// Ctrl+7 still opens Completed, which is not in the default sidebar.
+	if got := exactCount(h.tt, "已完成"); got != 1 || h.tt.HasExactText("明天任务") || !h.tt.HasExactText("完成的任务") {
 		t.Errorf("Ctrl+7 is not Completed; texts %q", h.tt.Texts())
 	}
 	h.noUntracked()

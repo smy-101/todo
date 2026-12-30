@@ -85,8 +85,17 @@ func TestTodayViewShowsOverdueFirstAndExcludesFuture(t *testing.T) {
 	if h.tt.HasText("明天任务") {
 		t.Errorf("future task shows in Today; texts %q", h.tt.Texts())
 	}
+	// 显示已完成 is on, so a Task completed today stays in Today, after the
+	// unfinished ones; turning it off hides the row again.
+	if !h.tt.HasExactText("已完成任务") {
+		t.Errorf("completed task is missing from Today with 显示已完成 on; texts %q", h.tt.Texts())
+	}
+	if got := h.top("今天任务"); got >= h.top("已完成任务") {
+		t.Errorf("completed row Y=%v, want below the unfinished row Y=%v", h.top("已完成任务"), got)
+	}
+	h.chooseMore("显示已完成")
 	if h.tt.HasText("已完成任务") {
-		t.Errorf("completed task shows in Today; texts %q", h.tt.Texts())
+		t.Errorf("completed task still shows in Today after hiding completed; texts %q", h.tt.Texts())
 	}
 	for _, title := range []string{"昨天任务", "今天任务", "截止逾期任务"} {
 		if !h.tt.HasText(title) {

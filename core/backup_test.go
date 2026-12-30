@@ -250,7 +250,9 @@ func TestBackupSnapshotOpensWithEverythingIncludingWalRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("snapshot settings: %v", err)
 	}
-	if settings != liveSettings || settings.WeekStart != core.WeekStartSunday || settings.GlobalHotkey != "Ctrl+Alt+K" {
+	if settings.WeekStart != liveSettings.WeekStart || settings.GlobalHotkey != liveSettings.GlobalHotkey ||
+		!slices.Equal(settings.SidebarViews, liveSettings.SidebarViews) ||
+		settings.WeekStart != core.WeekStartSunday || settings.GlobalHotkey != "Ctrl+Alt+K" {
 		t.Errorf("snapshot settings = %+v, want %+v", settings, liveSettings)
 	}
 }

@@ -22,6 +22,7 @@ func (h *harness) settings() core.Settings {
 
 func TestThisWeekViewShowsDaySectionsAndPinsOverdueFirst(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	h.createDated("周一逾期", "2026-12-28", "")
 	h.createDated("今天任务", "2026-12-29", "")
 	h.createDated("周三任务", "2026-12-30", "")
@@ -37,16 +38,20 @@ func TestThisWeekViewShowsDaySectionsAndPinsOverdueFirst(t *testing.T) {
 	if got := exactCount(h.tt, "本周"); got != 2 {
 		t.Errorf("本周 texts = %d, want sidebar item and heading; texts %q", got, h.tt.Texts())
 	}
-	for _, title := range []string{"周一逾期", "今天任务", "周三任务", "跨年任务"} {
+	for _, title := range []string{"周一逾期", "今天任务", "周三任务", "跨年任务", "已完成任务"} {
 		if !h.tt.HasExactText(title) {
 			t.Errorf("This Week is missing %q; texts %q", title, h.tt.Texts())
 		}
 	}
-	for _, title := range []string{"下周任务", "已完成任务"} {
-		if h.tt.HasText(title) {
-			t.Errorf("This Week unexpectedly shows %q; texts %q", title, h.tt.Texts())
-		}
+	if h.tt.HasText("下周任务") {
+		t.Errorf("This Week unexpectedly shows 下周任务; texts %q", h.tt.Texts())
 	}
+	// Hiding completed Tasks takes the completed row out of its day.
+	h.chooseMore("显示已完成")
+	if h.tt.HasText("已完成任务") {
+		t.Errorf("This Week still shows 已完成任务 after hiding completed; texts %q", h.tt.Texts())
+	}
+	h.chooseMore("显示已完成")
 	for _, header := range []string{"逾期", "12月29日 周二", "12月30日 周三", "1月3日 周日"} {
 		if !h.tt.HasExactText(header) {
 			t.Errorf("This Week is missing section header %q; texts %q", header, h.tt.Texts())
@@ -71,6 +76,7 @@ func TestThisWeekViewShowsDaySectionsAndPinsOverdueFirst(t *testing.T) {
 
 func TestThisMonthViewShowsWeekSectionsAndPinsOverdueFirst(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	h.now = time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 	h.createDated("月初逾期", "2026-12-01", "")
 	h.createDated("昨天逾期", "2026-12-14", "")
@@ -115,6 +121,7 @@ func TestThisMonthViewShowsWeekSectionsAndPinsOverdueFirst(t *testing.T) {
 
 func TestAnytimeShowsOnlyClassifiedDatelessUnfinishedTasks(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 	project := h.createProject("项目甲")
 	projectParent := core.TaskParent{Type: core.ParentProject, ID: project.ID}
 
@@ -137,15 +144,20 @@ func TestAnytimeShowsOnlyClassifiedDatelessUnfinishedTasks(t *testing.T) {
 	if got := exactCount(h.tt, "随时"); got != 2 {
 		t.Errorf("随时 texts = %d, want sidebar item and heading; texts %q", got, h.tt.Texts())
 	}
-	for _, title := range []string{"项目无日期", "子任务无日期"} {
+	for _, title := range []string{"项目无日期", "子任务无日期", "项目已完成"} {
 		if !h.tt.HasExactText(title) {
 			t.Errorf("Anytime is missing %q; texts %q", title, h.tt.Texts())
 		}
 	}
-	for _, title := range []string{"项目有计划日", "收件箱无日期", "项目已完成", "项目已删除"} {
+	for _, title := range []string{"项目有计划日", "收件箱无日期", "项目已删除"} {
 		if h.tt.HasText(title) {
 			t.Errorf("Anytime unexpectedly shows %q; texts %q", title, h.tt.Texts())
 		}
+	}
+	// 显示已完成 off hides the completed Task in Anytime too.
+	h.chooseMore("显示已完成")
+	if h.tt.HasText("项目已完成") {
+		t.Errorf("Anytime still shows the completed Task after hiding completed; texts %q", h.tt.Texts())
 	}
 	h.noUntracked()
 }
@@ -311,6 +323,7 @@ func TestWeekStartSwitchChangesWeekSegmentationAndPersists(t *testing.T) {
 
 func TestNewViewsEmptyStatesAndShortcuts(t *testing.T) {
 	h := newHarness(t)
+	h.showAllViews()
 
 	h.tt.Key(mui.Cmd, mui.Key3)
 	if !h.tt.HasText("本周没有任务") {

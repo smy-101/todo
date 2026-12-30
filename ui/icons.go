@@ -31,8 +31,22 @@ var (
 	plusIcon      = icon(`<path d="M8 3v10M3 8h10"/>`)
 	// settingsIcon is Lucide's settings gear, drawn in a 24 box (ISC).
 	settingsIcon = iconIn("0 0 24 24", `<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>`)
-	// checkIcon is the mark in a filled check box.
-	checkIcon = icon(`<path d="M3 8.5l3.2 3.2L13 5"/>`)
+	// checkIcon is the mark in a filled check box; it is a little heavier
+	// than the line icons so that it reads at 12 DIPs.
+	checkIcon = icon(`<path stroke-width="1.75" d="M3 8.5l3.2 3.2L13 5"/>`)
+	// gripIcon is a row's drag handle: six dots in two columns and three
+	// rows, filled in the color of the text.
+	gripIcon = iconIn("0 0 12 12",
+		`<circle cx="4" cy="2.5" r="1.05" fill="currentColor" stroke="none"/>`+
+			`<circle cx="8" cy="2.5" r="1.05" fill="currentColor" stroke="none"/>`+
+			`<circle cx="4" cy="6" r="1.05" fill="currentColor" stroke="none"/>`+
+			`<circle cx="8" cy="6" r="1.05" fill="currentColor" stroke="none"/>`+
+			`<circle cx="4" cy="9.5" r="1.05" fill="currentColor" stroke="none"/>`+
+			`<circle cx="8" cy="9.5" r="1.05" fill="currentColor" stroke="none"/>`)
+	// chevronRightIcon and chevronDownIcon fold and unfold a Task's
+	// Subtasks.
+	chevronRightIcon = iconIn("0 0 12 12", `<path d="M4.5 2.5L8 6l-3.5 3.5"/>`)
+	chevronDownIcon  = iconIn("0 0 12 12", `<path d="M2.5 4.5L6 8l3.5-3.5"/>`)
 	// closeIcon hides the details panel from its title row.
 	closeIcon = icon(`<path d="M4 4l8 8M12 4l-8 8"/>`)
 )
