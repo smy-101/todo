@@ -135,6 +135,7 @@ func (a *App) goalItem(goal core.Goal) {
 			a.assignTaskToGoal(taskID, goal.ID)
 		}
 	})
+	a.quietChosen(item, goalViewID(goal.ID))
 	switch {
 	// The markers take the item's own text color, a little faded, so that
 	// they read on the accent of the chosen item too; 已过期 is a Danger

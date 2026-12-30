@@ -43,6 +43,20 @@ func TestRenderScreenshots(t *testing.T) {
 	}
 	pages := []page{
 		{"inbox", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key1) }, nil},
+		// The sidebar with the keyboard focus on its chosen item: the quiet
+		// chosen look where mygo's own would fill the item with the accent.
+		{"inbox-sidebar-focused", func(h *harness) {
+			if err := h.tt.Focus("侧栏"); err != nil {
+				t.Fatalf("focus the sidebar: %v", err)
+			}
+			h.tt.MoveTo(mui.Point{X: 1, Y: 300})
+		}, nil},
+		// The pointer over an item that is not chosen: the hover look.
+		{"inbox-sidebar-hover", func(h *harness) {
+			if err := h.tt.Hover("随时"); err != nil {
+				t.Fatalf("hover: %v", err)
+			}
+		}, func(h *harness) { h.tt.MoveTo(mui.Point{X: 1, Y: 1}) }},
 		{"inbox-selected", func(h *harness) {
 			if err := h.tt.Click("回复张三的邮件"); err != nil {
 				t.Fatalf("select: %v", err)

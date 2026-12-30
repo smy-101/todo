@@ -142,6 +142,7 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\verify-first-run.ps1 -E
 | `Ctrl+1` … `Ctrl+6` | 切换视图：收件箱 / 今天 / 本周 / 本月 / 随时 / 已完成 |
 | `Ctrl+F` | 搜索当前列表 |
 | `Ctrl+→` / `Ctrl+←` | 计划日后移 / 前移一天 |
+| `Alt+↑` / `Alt+↓` | 选中任务上移 / 下移一位（不用拖拽） |
 | `Ctrl+V` | 粘贴图片为附件 |
 | `Ctrl+,` | 打开设置 |
 | `Ctrl+Alt+B` | 备份数据到 zip |

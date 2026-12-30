@@ -529,13 +529,16 @@ func (a *App) sidebarPane() {
 
 // viewItem is one fixed View of the sidebar: its icon, its name, a tooltip
 // naming its shortcut, and the count of its unfinished Tasks when it has
-// any (Today also its Overdue count).
+// any (Today also its Overdue count). The icon is made here rather than
+// given to ui.SidebarItem, which would color it in the accent's text color
+// over the accent once chosen; the chosen look is quietChosen's.
 func (a *App) viewItem(id string, icon *mui.SVG, label, shortcut string) {
-	item := mui.SidebarItem(id, icon, label)
+	item := mui.SidebarItem(id, nil, label)
 	if shortcut != "" {
 		item.Tooltip(label + " · " + shortcut)
 	}
 	item.Children(func() {
+		a.sidebarIcon(icon, id)
 		switch id {
 		case viewInbox:
 			a.countBadge(func(c viewCounts) int { return c.Inbox })
@@ -554,6 +557,37 @@ func (a *App) viewItem(id string, icon *mui.SVG, label, shortcut string) {
 			a.countBadge(func(c viewCounts) int { return c.Anytime })
 		}
 	})
+	a.quietChosen(item, id)
+}
+
+// sidebarIcon is a sidebar item's line icon, placed before its label: muted
+// like secondary text, in the accent while the item is chosen. It only
+// decorates: the item is named by its label, as assistive technology reads
+// it.
+func (a *App) sidebarIcon(icon *mui.SVG, id string) {
+	mui.Icon(icon).Style(
+		s.Order(-1), s.Width(16), s.Height(16),
+		s.Dynamic(func() s.Attr {
+			if a.view.Get() == id {
+				return s.TextColor(colorAccentOnSoft)
+			}
+			return s.TextColor(s.Palette.TextMuted)
+		}),
+	)
+}
+
+// quietChosen gives a sidebar item the app's quiet chosen look over
+// ui.SidebarItem's own, which fills the chosen item with the accent while
+// the sidebar has the focus and with SurfacePressed otherwise. It changes
+// colors alone: the item still chooses by click and by the sidebar's keys
+// as before, and assistive technology still reads it as the selected one.
+func (a *App) quietChosen(item mui.Element, id string) {
+	item.Style(s.Dynamic(func() s.Attr {
+		if a.view.Get() != id {
+			return s.Attr{}
+		}
+		return sidebarChosenLook
+	}))
 }
 
 // countBadge shows n while it is above zero.

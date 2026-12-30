@@ -69,23 +69,29 @@ type ExtraColors struct {
 	Chip s.Color
 	// DangerSoft fills an Overdue badge under the Danger text.
 	DangerSoft s.Color
-	// AccentSoft fills the chosen row of the task list, in place of the
-	// accent, which would be loud there.
+	// AccentSoft fills the chosen row of the task list and the chosen item
+	// of the sidebar, in place of the accent, which would be loud there.
 	AccentSoft s.Color
+	// AccentOnSoft is the accent as text or an icon on AccentSoft, where
+	// the accent itself would not stand out enough: darker in the light
+	// theme, lighter in the dark one, 4.5:1 on it in both.
+	AccentOnSoft s.Color
 }
 
 var (
 	lightExtra = ExtraColors{
-		Layer:      s.Hex("#F3F2EE"),
-		Chip:       s.Hex("#EFEDE8"),
-		DangerSoft: s.Hex("#FBEAE6"),
-		AccentSoft: s.Hex("#F6E7DF"),
+		Layer:        s.Hex("#F3F2EE"),
+		Chip:         s.Hex("#EFEDE8"),
+		DangerSoft:   s.Hex("#FBEAE6"),
+		AccentSoft:   s.Hex("#F6E7DF"),
+		AccentOnSoft: s.Hex("#9F4925"),
 	}
 	darkExtra = ExtraColors{
-		Layer:      s.Hex("#1A1A1F"),
-		Chip:       s.Hex("#2A2A31"),
-		DangerSoft: s.Hex("#3A2420"),
-		AccentSoft: s.Hex("#33241E"),
+		Layer:        s.Hex("#1A1A1F"),
+		Chip:         s.Hex("#2A2A31"),
+		DangerSoft:   s.Hex("#3A2420"),
+		AccentSoft:   s.Hex("#33241E"),
+		AccentOnSoft: s.Hex("#D97A4E"),
 	}
 )
 
@@ -99,10 +105,22 @@ var (
 // The extra colors as the window's theme shows them; made once, as
 // style.LightDark asks.
 var (
-	colorLayer      = s.LightDark(lightExtra.Layer, darkExtra.Layer)
-	colorChip       = s.LightDark(lightExtra.Chip, darkExtra.Chip)
-	colorDangerSoft = s.LightDark(lightExtra.DangerSoft, darkExtra.DangerSoft)
-	colorAccentSoft = s.LightDark(lightExtra.AccentSoft, darkExtra.AccentSoft)
+	colorLayer        = s.LightDark(lightExtra.Layer, darkExtra.Layer)
+	colorChip         = s.LightDark(lightExtra.Chip, darkExtra.Chip)
+	colorDangerSoft   = s.LightDark(lightExtra.DangerSoft, darkExtra.DangerSoft)
+	colorAccentSoft   = s.LightDark(lightExtra.AccentSoft, darkExtra.AccentSoft)
+	colorAccentOnSoft = s.LightDark(lightExtra.AccentOnSoft, darkExtra.AccentOnSoft)
+)
+
+// sidebarChosenLook is the chosen item of the sidebar: the soft accent as
+// its fill, the accent as its text, the same while the sidebar has the
+// focus and while it has not, and under the pointer too. It is given to
+// an item after ui.SidebarItem's own style, which it overrides: that
+// fills a chosen item the sidebar has the focus on with the accent.
+var sidebarChosenLook = s.Of(
+	s.Background(colorAccentSoft),
+	s.TextColor(colorAccentOnSoft),
+	s.Hover(s.Background(colorAccentSoft), s.TextColor(colorAccentOnSoft)),
 )
 
 // LightAppTheme is the light theme of the window: a warm white Background

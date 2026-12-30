@@ -68,6 +68,7 @@ func TestAppThemesMeetContrastAA(t *testing.T) {
 				{"Danger / Background", th.theme.Danger, bg},
 				{"Danger / Surface", th.theme.Danger, surface},
 				{"Danger / DangerSoft", th.theme.Danger, th.extra.DangerSoft},
+				{"AccentOnSoft / AccentSoft (sidebar chosen, list chosen)", th.extra.AccentOnSoft, th.extra.AccentSoft},
 				{"Warning / Background", th.theme.Warning, bg},
 				{"Success / Background", th.theme.Success, bg},
 			}
@@ -94,22 +95,8 @@ func TestAppThemesMeetContrastAA(t *testing.T) {
 // a layer over it in both.
 func TestWindowFollowsLightAndDarkAppThemes(t *testing.T) {
 	h := newHarness(t)
-	pixel := func(x, y int) [3]int {
-		img := h.tt.Image()
-		at := img.RGBAAt(x, y)
-		return [3]int{int(at.R), int(at.G), int(at.B)}
-	}
-	near := func(got [3]int, hex string) bool {
-		want := s.Hex(hex)
-		w := [3]int{int(want.R), int(want.G), int(want.B)}
-		for i := range w {
-			d := got[i] - w[i]
-			if d > 1 || d < -1 {
-				return false
-			}
-		}
-		return true
-	}
+	pixel := func(x, y int) [3]int { return pixelAt(h.tt, x, y) }
+	near := nearHex
 
 	list, ok := h.tt.Find("任务列表")
 	if !ok {
@@ -682,6 +669,93 @@ func TestCountsRefreshAfterWritesNotViewSwitches(t *testing.T) {
 	}
 	if got, want := bareBadges(h.tt), []string{"1", "1", "1"}; !slices.Equal(got, want) {
 		t.Errorf("badges after the write = %v, want %v (the Inbox's gone; Today's, This Week's and This Month's are 1 each)", got, want)
+	}
+	h.noUntracked()
+}
+
+// pixelAt is the RGB of the last frame's pixel at x, y.
+func pixelAt(tt *mui.Tester, x, y int) [3]int {
+	at := tt.Image().RGBAAt(x, y)
+	return [3]int{int(at.R), int(at.G), int(at.B)}
+}
+
+// nearHex reports whether got is within one step of the color hex names.
+func nearHex(got [3]int, hex string) bool {
+	want := s.Hex(hex)
+	w := [3]int{int(want.R), int(want.G), int(want.B)}
+	for i := range w {
+		if d := got[i] - w[i]; d > 1 || d < -1 {
+			return false
+		}
+	}
+	return true
+}
+
+// TestSidebarChosenItemIsQuiet: the chosen sidebar item is the soft accent
+// under terracotta text, whether the sidebar has the focus or not and in
+// both themes, in place of mygo's accent fill; and it still chooses with
+// the sidebar's keys, assistive technology still reading it as selected.
+func TestSidebarChosenItemIsQuiet(t *testing.T) {
+	h := newHarness(t)
+	// itemPixel samples the fill of the sidebar item labeled s, inside its
+	// end padding where nothing else paints.
+	itemPixel := func(label string) [3]int {
+		t.Helper()
+		rect, ok := h.tt.Find(label)
+		if !ok {
+			t.Fatalf("sidebar item %q not shown; texts %q", label, h.tt.Texts())
+		}
+		return pixelAt(h.tt, int(rect.X+rect.W)-5, int(rect.Y+rect.H/2))
+	}
+	for _, theme := range []struct {
+		name, soft string
+	}{{"light", "#F6E7DF"}, {"dark", "#33241E"}} {
+		h.tt.SetDark(theme.name == "dark")
+		// The sidebar has the focus, as after a click on one of its items:
+		// mygo's own look would fill the item with the accent here.
+		if err := h.tt.Focus("侧栏"); err != nil {
+			t.Fatalf("%s: focus the sidebar: %v", theme.name, err)
+		}
+		if !h.tt.Focused("侧栏") {
+			t.Fatalf("%s: the sidebar did not take the focus", theme.name)
+		}
+		h.tt.MoveTo(mui.Point{X: 1, Y: 300})
+		if got := itemPixel("收件箱"); !nearHex(got, theme.soft) {
+			t.Errorf("%s: chosen item with the sidebar focused = %v, want the soft accent %s", theme.name, got, theme.soft)
+		}
+		// Without the focus, the same.
+		if err := h.tt.Click("收件箱是空的，按 Enter 新建任务"); err != nil {
+			t.Fatalf("%s: click into the list: %v", theme.name, err)
+		}
+		if got := itemPixel("收件箱"); !nearHex(got, theme.soft) {
+			t.Errorf("%s: chosen item without the focus = %v, want %s", theme.name, got, theme.soft)
+		}
+	}
+
+	// The keys still choose among the items, and the look follows.
+	h.tt.SetDark(false)
+	if err := h.tt.Focus("侧栏"); err != nil {
+		t.Fatalf("focus the sidebar: %v", err)
+	}
+	h.tt.Key(0, mui.KeyDown)
+	if !h.tt.HasText("今天没有要做的任务") {
+		t.Fatalf("Down in the sidebar did not open Today; texts %q", h.tt.Texts())
+	}
+	if info, ok := h.tt.AccessByRole(mui.RoleTreeItem, "今天"); !ok || !info.Selected || !info.Focusable {
+		t.Errorf("Today's item = %+v, want selected and focusable", info)
+	}
+	if info, ok := h.tt.AccessByRole(mui.RoleTreeItem, "收件箱"); !ok || info.Selected {
+		t.Errorf("Inbox's item = %+v, want not selected", info)
+	}
+	if got := itemPixel("今天"); !nearHex(got, "#F6E7DF") {
+		t.Errorf("Today's chosen item = %v, want the soft accent", got)
+	}
+	// A click chooses too.
+	if err := h.tt.Click("随时"); err != nil {
+		t.Fatalf("click 随时: %v", err)
+	}
+	if info, ok := h.tt.AccessByRole(mui.RoleTreeItem, "随时"); !ok || !info.Selected {
+		t.Errorf("随时's item = %+v, want selected", info)
 	}
 	h.noUntracked()
 }

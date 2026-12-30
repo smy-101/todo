@@ -161,6 +161,7 @@ func (a *App) projectItem(project core.Project) {
 				a.assignTaskToProject(taskID, project.ID)
 			}
 		})
+		a.quietChosen(item, projectViewID(project.ID))
 		if project.Deadline != "" {
 			// The date is quiet, a little faded, and reads on the accent of
 			// the chosen item too, as it takes the item's own text color;
