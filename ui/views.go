@@ -105,7 +105,11 @@ func (a *App) sectionRows(view string, sections []core.TaskSection) []taskRowIte
 			HeaderOverdue: section.Overdue,
 		})
 		for _, task := range section.Tasks {
-			out = append(out, taskRowItem{Task: task, Rollover: section.Overdue})
+			// A custom dated View pins Overdue Tasks but offers no Rollover:
+			// rolling to next Monday would usually move them out of the
+			// user's own range, so they are rescheduled with the date
+			// shortcuts instead.
+			out = append(out, taskRowItem{Task: task, Rollover: section.Overdue && !isCustomView(view)})
 		}
 	}
 	return out

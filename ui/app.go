@@ -414,6 +414,11 @@ type App struct {
 	purgePrompt *mui.Signal[bool]
 	purgeTarget purgeRequest
 
+	// customDeletePrompt asks to confirm deleting customDeleteView, the
+	// custom dated View named in the confirmation.
+	customDeletePrompt *mui.Signal[bool]
+	customDeleteView   core.CustomView
+
 	// subtasks are the chosen Task's Subtasks, as the details panel lists
 	// them; parentTask is the Task the chosen Task is a Subtask of, ""
 	// when it is not one.
@@ -521,6 +526,7 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 		customFormName:        mui.NewSignal(""),
 		customFormRange:       mui.NewSignal(mui.DateRange{}),
 		customFormError:       mui.NewSignal(""),
+		customDeletePrompt:    mui.NewSignal(false),
 		detailsOpen:           mui.NewSignal(true),
 		creating:              mui.NewSignal(false),
 		draft:                 mui.NewSignal(""),
@@ -604,6 +610,7 @@ func (a *App) View() {
 		a.noticeDialog()
 		a.goalFormDialog()
 		a.customViewsDialog()
+		a.customDeleteConfirmDialog()
 		a.settingsDialog()
 		a.relocateDialog()
 		a.shortcutsDialog()

@@ -206,7 +206,7 @@ func (a *App) customViewsDialog() {
 								Style(compactButtonStyle, s.FontSize(fontCaption), s.NoShrink(true))
 							mui.Button("删除").
 								Label("删除视图："+view.Name).
-								OnClick(func() { a.deleteCustomView(view.ID) }).
+								OnClick(func() { a.askDeleteCustomView(view) }).
 								Style(dangerButtonStyle, s.Padding(space1-2, space1+2), s.FontSize(fontCaption), s.NoShrink(true))
 						})
 					})
@@ -275,15 +275,16 @@ func (a *App) submitCustomView() {
 		a.customFormError.Set("请输入视图名称")
 		return
 	}
+	if reservedViewName(name) {
+		a.customFormError.Set("视图名称不能与内置视图同名")
+		return
+	}
 	r := a.customFormRange.Peek()
 	if r.IsZero() {
 		a.customFormError.Set("请选择起止日期")
 		return
 	}
 	start, end := r.Start.Format(calendarDateLayout), r.End.Format(calendarDateLayout)
-	if start > end {
-		start, end = end, start
-	}
 	ctx := context.Background()
 	id := a.customFormID.Peek()
 	var (
@@ -300,8 +301,12 @@ func (a *App) submitCustomView() {
 			log.Printf("ui: save custom view: %v", err)
 		}
 		switch {
+		case errors.Is(err, core.ErrInvalidCustomView) && start > end:
+			a.customFormError.Set("结束日期不能早于开始日期")
+		case errors.Is(err, core.ErrInvalidCustomView) && a.customViewNameTaken(name, id):
+			a.customFormError.Set("已有同名视图，请换一个名称")
 		case errors.Is(err, core.ErrInvalidCustomView):
-			a.customFormError.Set("无法保存：视图名称不能重复，且结束日期不能早于开始日期")
+			a.customFormError.Set("无法保存视图，请检查名称和日期范围")
 		default:
 			a.customFormError.Set("无法保存视图，请稍后重试")
 		}
@@ -314,6 +319,53 @@ func (a *App) submitCustomView() {
 	if currentID, ok := customViewIDFromView(a.view.Peek()); ok && currentID == id && id != "" {
 		a.loadView(a.view.Peek())
 	}
+}
+
+// reservedViewName reports whether name matches a fixed View's label,
+// ignoring case and surrounding space, so a custom View cannot collide
+// with a built-in one in the sidebar.
+func reservedViewName(name string) bool {
+	name = strings.TrimSpace(name)
+	for _, v := range fixedViews {
+		if strings.EqualFold(name, v.label) {
+			return true
+		}
+	}
+	return false
+}
+
+// customViewNameTaken reports whether a custom View other than id already
+// uses name, ignoring case and surrounding space.
+func (a *App) customViewNameTaken(name, id string) bool {
+	name = strings.TrimSpace(name)
+	for _, v := range a.customViews.Peek() {
+		if v.ID != id && strings.EqualFold(strings.TrimSpace(v.Name), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// customDeleteConfirmDialog asks before deleting a custom dated View, which
+// cannot be undone: 取消 has the focus, so Enter alone keeps the View.
+func (a *App) customDeleteConfirmDialog() {
+	mui.AlertDialog(
+		a.customDeletePrompt,
+		"删除视图？",
+		func() string { return "「" + a.customDeleteView.Name + "」将被删除，无法恢复。" },
+		mui.AlertButton{Label: "取消"},
+		mui.AlertButton{
+			Label:       "删除",
+			Destructive: true,
+			OnClick:     func() { a.deleteCustomView(a.customDeleteView.ID) },
+		},
+	)
+}
+
+// askDeleteCustomView opens the confirmation for deleting the named view.
+func (a *App) askDeleteCustomView(view core.CustomView) {
+	a.customDeleteView = view
+	a.customDeletePrompt.Set(true)
 }
 
 // deleteCustomView removes a custom dated View and updates the sidebar. If
@@ -376,8 +428,10 @@ func (a *App) applySidebarViews() {
 // its length, e.g. "2026-12-20 – 2027-01-05 · 17 天".
 func customRangeSummary(start, end string) string {
 	label := customRangeLabel(start, end)
-	startDay, startErr := parseLocalDate(start)
-	endDay, endErr := parseLocalDate(end)
+	// Count civil days in UTC, not local midnight-to-midnight hours, so a
+	// range spanning a DST transition still has its full day count.
+	startDay, startErr := time.Parse(calendarDateLayout, start)
+	endDay, endErr := time.Parse(calendarDateLayout, end)
 	if startErr != nil || endErr != nil {
 		return label
 	}
