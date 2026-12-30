@@ -717,12 +717,14 @@ func TestGoalChildProgressProjectsTasksAndMovingOut(t *testing.T) {
 	if len(tasks) != 0 {
 		t.Errorf("goal tasks after move out = %v, want none", taskIDs(tasks))
 	}
+	// The Task is back in the Inbox, and its Subtask with it: the Inbox
+	// lists a Task's Subtasks under it, as a Project does.
 	inbox, err = f.svc.InboxWithCompleted(t.Context())
 	if err != nil {
 		t.Fatalf("inbox after move out: %v", err)
 	}
-	if len(inbox) != 1 || inbox[0].ID != direct.ID {
-		t.Errorf("inbox after moving goal task out = %v, want %s back in Inbox", taskIDs(inbox), direct.ID)
+	if got, want := taskIDs(inbox), []string{direct.ID, subtask.ID}; !slices.Equal(got, want) {
+		t.Errorf("inbox after moving goal task out = %v, want %s back in Inbox with its subtask %s", got, direct.ID, subtask.ID)
 	}
 
 	// Creating the Project with the other Goal puts it there and not here.

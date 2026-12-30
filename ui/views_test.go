@@ -133,7 +133,7 @@ func TestAnytimeShowsOnlyClassifiedDatelessUnfinishedTasks(t *testing.T) {
 	}
 	h.restart()
 
-	h.tt.Key(mui.Cmd, mui.Key5)
+	h.tt.Key(mui.Cmd, mui.Key6)
 	if got := exactCount(h.tt, "随时"); got != 2 {
 		t.Errorf("随时 texts = %d, want sidebar item and heading; texts %q", got, h.tt.Texts())
 	}
@@ -321,6 +321,10 @@ func TestNewViewsEmptyStatesAndShortcuts(t *testing.T) {
 		t.Errorf("This Month empty state missing; texts %q", h.tt.Texts())
 	}
 	h.tt.Key(mui.Cmd, mui.Key5)
+	if !h.tt.HasText("还没有计划到未来的任务") {
+		t.Errorf("Upcoming empty state missing; texts %q", h.tt.Texts())
+	}
+	h.tt.Key(mui.Cmd, mui.Key6)
 	if !h.tt.HasText("随时没有任务") {
 		t.Errorf("Anytime empty state missing; texts %q", h.tt.Texts())
 	}
@@ -329,6 +333,7 @@ func TestNewViewsEmptyStatesAndShortcuts(t *testing.T) {
 		{"收件箱", "收件箱是空的"},
 		{"本周", "本周没有任务"},
 		{"本月", "本月没有任务"},
+		{"未来", "还没有计划到未来的任务"},
 		{"随时", "随时没有任务"},
 	} {
 		if err := h.tt.Click(item.view); err != nil {

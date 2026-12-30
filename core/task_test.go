@@ -466,3 +466,136 @@ func mustInbox(t *testing.T, f *fixture) []core.Task {
 	}
 	return tasks
 }
+
+func TestCreateTaskWithPlannedDateSkipsTheInbox(t *testing.T) {
+	f := newFixture(t)
+
+	dated, err := f.svc.CreateTask(t.Context(), core.NewTask{Title: "今天做", PlannedDate: "2026-12-29"})
+	if err != nil {
+		t.Fatalf("create dated task: %v", err)
+	}
+	if dated.PlannedDate != "2026-12-29" {
+		t.Errorf("planned_date = %q, want 2026-12-29", dated.PlannedDate)
+	}
+	if inbox, err := f.svc.Inbox(t.Context()); err != nil || len(inbox) != 0 {
+		t.Errorf("inbox = %v (err %v), want empty: a dated Task is not in the Inbox", taskIDs(inbox), err)
+	}
+	today, err := f.svc.Today(t.Context())
+	if err != nil || len(today) != 1 || today[0].ID != dated.ID {
+		t.Errorf("today = %v (err %v), want the dated Task", taskIDs(today), err)
+	}
+	if _, err := f.svc.CreateTask(t.Context(), core.NewTask{Title: "坏日期", PlannedDate: "tomorrow"}); !errors.Is(err, core.ErrInvalidDate) {
+		t.Errorf("create with an invalid Planned Date: err = %v, want ErrInvalidDate", err)
+	}
+}
+
+func TestInboxListsSubtasksUnderTheirTask(t *testing.T) {
+	f := newFixture(t)
+
+	first := f.createTask("第一")
+	sub := f.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: first.ID}, "第一的子任务")
+	subSub := f.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: sub.ID}, "孙任务")
+	datedSub := f.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: first.ID}, "有计划日的子任务")
+	f.setTask(datedSub.ID, core.TaskPatch{PlannedDate: strPtr("2026-12-29")})
+	completedSub := f.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: first.ID}, "已完成的子任务")
+	if _, err := f.svc.CompleteTask(t.Context(), completedSub.ID); err != nil {
+		t.Fatalf("complete subtask: %v", err)
+	}
+	deletedSub := f.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: first.ID}, "已删除的子任务")
+	if _, err := f.svc.DeleteTask(t.Context(), deletedSub.ID); err != nil {
+		t.Fatalf("delete subtask: %v", err)
+	}
+	// A Subtask of a dated Task, which is not in the Inbox, is not either.
+	dated := f.createDated("有日期", "2026-12-29", "")
+	f.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: dated.ID}, "日期任务的子任务")
+	second := f.createTask("第二")
+
+	// Inbox lists the Inbox's own Tasks; InboxWithCompleted, their Subtasks too.
+	roots, err := f.svc.Inbox(t.Context())
+	if err != nil {
+		t.Fatalf("inbox: %v", err)
+	}
+	if got, want := taskIDs(roots), []string{first.ID, second.ID}; !slices.Equal(got, want) {
+		t.Errorf("inbox = %v, want the Inbox's own Tasks %v", got, want)
+	}
+	all, err := f.svc.InboxWithCompleted(t.Context())
+	if err != nil {
+		t.Fatalf("inbox with completed: %v", err)
+	}
+	// The roots come first, in Order; the Subtasks follow, each parent's in
+	// Order, in whatever group order the query yields.
+	if got := taskIDs(all); !slices.Equal(got[:2], []string{first.ID, second.ID}) {
+		t.Errorf("inbox with subtasks = %v, want the roots %v first", got, []string{first.ID, second.ID})
+	}
+	if got := sortedTaskIDs(all); !slices.Equal(got, sortedTaskIDs([]core.Task{first, second, sub, datedSub, completedSub, subSub})) {
+		t.Errorf("inbox with subtasks = %v, want %v (the roots, then the live Subtasks whatever their dates; the deleted one left out)", got, sortedTaskIDs([]core.Task{first, second, sub, datedSub, completedSub, subSub}))
+	}
+}
+
+func TestSubtasksAndParentTask(t *testing.T) {
+	f := newFixture(t)
+
+	parent := f.createTask("父任务")
+	first := f.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: parent.ID}, "子任务一")
+	second := f.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: parent.ID}, "子任务二")
+	done := f.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: parent.ID}, "完成的子任务")
+	if _, err := f.svc.CompleteTask(t.Context(), done.ID); err != nil {
+		t.Fatalf("complete subtask: %v", err)
+	}
+	f.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: first.ID}, "孙任务")
+	f.createTask("别的任务")
+
+	subtasks, err := f.svc.Subtasks(t.Context(), parent.ID)
+	if err != nil {
+		t.Fatalf("subtasks: %v", err)
+	}
+	if got, want := taskIDs(subtasks), []string{first.ID, second.ID, done.ID}; !slices.Equal(got, want) {
+		t.Errorf("subtasks = %v, want %v in Order, completed ones included", got, want)
+	}
+	if subtasks, err := f.svc.Subtasks(t.Context(), second.ID); err != nil || len(subtasks) != 0 {
+		t.Errorf("subtasks of a Task without any = %v (err %v), want none", taskIDs(subtasks), err)
+	}
+	if _, err := f.svc.Subtasks(t.Context(), "no-such-task"); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("subtasks of an unknown Task: err = %v, want ErrNotFound", err)
+	}
+
+	got, ok, err := f.svc.ParentTask(t.Context(), first.ID)
+	if err != nil || !ok || got.ID != parent.ID {
+		t.Errorf("parent of a Subtask = %v, %v (err %v), want %v", got.ID, ok, err, parent.ID)
+	}
+	if _, ok, err := f.svc.ParentTask(t.Context(), parent.ID); err != nil || ok {
+		t.Errorf("parent of a Task that is not a Subtask: ok = %v (err %v), want false", ok, err)
+	}
+	if _, _, err := f.svc.ParentTask(t.Context(), "no-such-task"); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("parent of an unknown Task: err = %v, want ErrNotFound", err)
+	}
+	parents, err := f.svc.ParentsOf(t.Context(), []core.Task{first, second, parent})
+	if err != nil {
+		t.Fatalf("parents of: %v", err)
+	}
+	if len(parents) != 2 || parents[first.ID].ID != parent.ID || parents[second.ID].ID != parent.ID {
+		t.Errorf("parents of = %v, want the parent of both Subtasks keyed by theirs, and nothing for the parent itself", parents)
+	}
+	if parents, err := f.svc.ParentsOf(t.Context(), nil); err != nil || len(parents) != 0 {
+		t.Errorf("parents of nothing = %v (err %v), want empty", parents, err)
+	}
+
+	// A Subtask whose parent was deleted still names it; ParentsOf, made for
+	// the rows of a View, leaves a deleted parent out.
+	if _, err := f.svc.DeleteTask(t.Context(), second.ID); err != nil {
+		t.Fatalf("delete subtask: %v", err)
+	}
+	got, ok, err = f.svc.ParentTask(t.Context(), second.ID)
+	if err != nil || !ok || got.ID != parent.ID {
+		t.Errorf("parent of a deleted Subtask = %v, %v (err %v), want its parent still", got.ID, ok, err)
+	}
+	if _, err := f.svc.DeleteTask(t.Context(), parent.ID); err != nil {
+		t.Fatalf("delete parent: %v", err)
+	}
+	if got, ok, err = f.svc.ParentTask(t.Context(), first.ID); err != nil || !ok || got.ID != parent.ID || !got.Deleted {
+		t.Errorf("parent of a Subtask left by a deleted parent = %+v, %v (err %v), want the deleted parent", got.ID, ok, err)
+	}
+	if parents, err := f.svc.ParentsOf(t.Context(), []core.Task{first}); err != nil || len(parents) != 0 {
+		t.Errorf("parents of a Subtask whose parent is deleted = %v (err %v), want none", parents, err)
+	}
+}

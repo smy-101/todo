@@ -485,3 +485,45 @@ func TestRolloverOverdueMovesOnlyOverdueTasksInThePeriodView(t *testing.T) {
 		}
 	}
 }
+
+func TestUpcomingListsTasksAfterTodayByMonth(t *testing.T) {
+	// Tuesday 2026-12-29: 下周三 is 2027-01-06, in another month than
+	// today's, which no other View lists.
+	f := newFixture(t)
+
+	today := f.createDated("今天", "2026-12-29", "")
+	tomorrow := f.createDated("明天", "2026-12-30", "")
+	nextWednesday := f.createDated("下周三去西湖", "2027-01-06", "")
+	janLater := f.createDated("一月十五", "2027-01-15", "")
+	feb := f.createDated("二月三日", "2027-02-03", "")
+	overdue := f.createDated("昨天", "2026-12-28", "")
+	dateless := f.createTask("无日期")
+	completed := f.createDated("已完成", "2026-12-30", "")
+	if _, err := f.svc.CompleteTask(t.Context(), completed.ID); err != nil {
+		t.Fatalf("complete task: %v", err)
+	}
+	deleted := f.createDated("已删除", "2027-01-06", "")
+	if _, err := f.svc.DeleteTask(t.Context(), deleted.ID); err != nil {
+		t.Fatalf("delete task: %v", err)
+	}
+
+	sections, err := f.svc.Upcoming(t.Context())
+	if err != nil {
+		t.Fatalf("upcoming: %v", err)
+	}
+	if len(sections) != 3 {
+		t.Fatalf("sections = %d, want one per month with Tasks (December, January, February); sections %+v", len(sections), sections)
+	}
+	assertSection(t, sections[0], "2026-12-01", "2026-12-31", false, []string{tomorrow.ID})
+	// Within a month, by Planned Date and then in Order.
+	assertSection(t, sections[1], "2027-01-01", "2027-01-31", false, []string{nextWednesday.ID, janLater.ID})
+	assertSection(t, sections[2], "2027-02-01", "2027-02-28", false, []string{feb.ID})
+
+	for _, section := range sections {
+		for _, task := range section.Tasks {
+			if task.ID == today.ID || task.ID == overdue.ID || task.ID == dateless.ID || task.ID == completed.ID || task.ID == deleted.ID {
+				t.Errorf("task %q should not be in Upcoming", task.Title)
+			}
+		}
+	}
+}

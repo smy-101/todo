@@ -7,8 +7,11 @@ import (
 )
 
 // dateLayout is the local calendar day form stored in planned_date and
-// deadline.
-const dateLayout = "2006-01-02"
+// deadline; monthLayout is a calendar month written as YYYY-MM.
+const (
+	dateLayout  = "2006-01-02"
+	monthLayout = "2006-01"
+)
 
 func parseCalendarDate(s string) (time.Time, error) {
 	if s == "" {

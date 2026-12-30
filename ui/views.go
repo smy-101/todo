@@ -53,14 +53,35 @@ func weekSectionLabel(start, end string) string {
 		int(startDay.Month()), startDay.Day(), int(endDay.Month()), endDay.Day())
 }
 
-func sectionHeader(view string, section core.TaskSection) string {
+// monthSectionLabel names a month section of Upcoming: "1月" in the
+// current year, "2027年1月" in another, which the day alone could not place.
+func monthSectionLabel(start, today string) string {
+	month, err := time.Parse(calendarDateLayout, start)
+	if err != nil {
+		return start
+	}
+	if len(today) >= 4 && today[:4] == start[:4] {
+		return fmt.Sprintf("%d月", int(month.Month()))
+	}
+	return fmt.Sprintf("%d年%d月", month.Year(), int(month.Month()))
+}
+
+func (a *App) sectionHeader(view string, section core.TaskSection) string {
 	if section.Overdue {
 		return "逾期"
 	}
 	if view == viewWeek {
 		return daySectionLabel(section.Start)
 	}
+	if view == viewUpcoming {
+		return monthSectionLabel(section.Start, a.today())
+	}
 	return weekSectionLabel(section.Start, section.End)
+}
+
+// today is core's today, as the views of this file read it.
+func (a *App) today() string {
+	return a.svc.TodayDate()
 }
 
 func sectionKey(section core.TaskSection) string {
@@ -80,7 +101,7 @@ func (a *App) sectionRows(view string, sections []core.TaskSection) []taskRowIte
 		}
 		out = append(out, taskRowItem{
 			Key:           sectionKey(section),
-			Header:        sectionHeader(view, section),
+			Header:        a.sectionHeader(view, section),
 			HeaderOverdue: section.Overdue,
 		})
 		for _, task := range section.Tasks {

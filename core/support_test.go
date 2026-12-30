@@ -82,3 +82,14 @@ var uuidV4Pattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[8
 func isUUID(s string) bool {
 	return uuidV4Pattern.MatchString(s)
 }
+
+func strPtr(s string) *string { return &s }
+
+func (f *fixture) addLinkedAttachment(taskID, path string) core.Attachment {
+	f.t.Helper()
+	attachment, err := f.svc.AddAttachment(f.t.Context(), taskID, core.NewAttachment{Path: path, Mode: core.AttachmentLinked})
+	if err != nil {
+		f.t.Fatalf("add linked attachment %s: %v", path, err)
+	}
+	return attachment
+}

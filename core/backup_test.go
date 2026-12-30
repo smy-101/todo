@@ -344,3 +344,83 @@ func TestBackupIsAFreshSnapshotAndNeedsAttachmentsDir(t *testing.T) {
 		t.Errorf("zip entries = %v, want only %s", got, core.BackupDatabaseName)
 	}
 }
+
+func TestCopyDataToLaysOutTheDataSetForTheAppToOpenElsewhere(t *testing.T) {
+	f := newFixture(t)
+	task := f.createTask("带附件的任务")
+	dir := t.TempDir()
+	src := writeSourceFile(t, dir, "报告.txt", "hello attachment")
+	embedded := f.addEmbedded(task.ID, src)
+	linked := f.addLinkedAttachment(task.ID, writeSourceFile(t, dir, "仅链接.txt", "outside"))
+	f.completeAt(f.now, "已完成")
+
+	target := filepath.Join(t.TempDir(), "moved", "todo")
+	if err := f.svc.CopyDataTo(t.Context(), target); err != nil {
+		t.Fatalf("copy data: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, core.BackupDatabaseName)); err != nil {
+		t.Errorf("the copy has no %s: %v", core.BackupDatabaseName, err)
+	}
+	blob := filepath.Join(target, core.BackupAttachmentsDir, embedded.SHA256[:2], embedded.SHA256)
+	data, err := os.ReadFile(blob)
+	if err != nil || string(data) != "hello attachment" {
+		t.Errorf("embedded blob in the copy: %q, %v; want the file's content at its content-addressed path", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(target, core.BackupAttachmentsDir, "仅链接.txt")); err == nil {
+		t.Error("a linked Attachment's file was copied into the attachments directory; it stays where it is")
+	}
+	// Nothing staging is left behind, and the live files stay where they were.
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		t.Fatalf("list the copy: %v", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	slices.Sort(names)
+	if want := []string{"attachments", "todo.db"}; !slices.Equal(names, want) {
+		t.Errorf("the copy holds %v, want %v", names, want)
+	}
+	if _, err := os.Stat(f.dbPath); err != nil {
+		t.Errorf("the live database is gone: %v", err)
+	}
+	// The copy opens as the app would open it, with everything in it.
+	st, err := store.Open(filepath.Join(target, core.BackupDatabaseName))
+	if err != nil {
+		t.Fatalf("open the copy: %v", err)
+	}
+	defer st.Close()
+	svc, err := core.New(core.Deps{Store: st, Now: func() time.Time { return f.now }, AttachmentsDir: filepath.Join(target, core.BackupAttachmentsDir)})
+	if err != nil {
+		t.Fatalf("core over the copy: %v", err)
+	}
+	attachments, err := svc.Attachments(t.Context(), task.ID)
+	if err != nil || len(attachments) != 2 {
+		t.Errorf("attachments in the copy = %v (err %v), want both", attachments, err)
+	}
+	if path, err := svc.AttachmentPath(t.Context(), embedded.ID); err != nil || path != blob {
+		t.Errorf("embedded Attachment resolves to %q (err %v) in the copy, want %q", path, err, blob)
+	}
+	if path, err := svc.AttachmentPath(t.Context(), linked.ID); err != nil || path != linked.SourcePath {
+		t.Errorf("linked Attachment resolves to %q (err %v) in the copy, want its original %q", path, err, linked.SourcePath)
+	}
+	inbox, err := svc.Inbox(t.Context())
+	if err != nil || len(inbox) != 1 || inbox[0].ID != task.ID {
+		t.Errorf("inbox in the copy = %v (err %v), want the Task", taskIDs(inbox), err)
+	}
+
+	// A directory that already holds a database is refused, not overwritten.
+	if err := f.svc.CopyDataTo(t.Context(), target); !errors.Is(err, core.ErrDirHasDatabase) {
+		t.Errorf("copy into a directory holding a database: err = %v, want ErrDirHasDatabase", err)
+	}
+
+	// Without the attachments directory there is nothing to copy.
+	bare, err := core.New(core.Deps{Store: f.store, Now: func() time.Time { return f.now }})
+	if err != nil {
+		t.Fatalf("core without attachments dir: %v", err)
+	}
+	if err := bare.CopyDataTo(t.Context(), filepath.Join(t.TempDir(), "bare")); !errors.Is(err, core.ErrAttachmentDirMissing) {
+		t.Errorf("copy without an attachments directory: err = %v, want ErrAttachmentDirMissing", err)
+	}
+}

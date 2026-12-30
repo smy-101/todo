@@ -22,6 +22,7 @@ import (
 	mui "github.com/egoist/mygo/ui"
 
 	"todo/core"
+	"todo/internal/datadir"
 	"todo/internal/seed"
 	"todo/platform"
 	"todo/store"
@@ -116,7 +117,7 @@ func runApp() {
 			MinHeight: 480,
 			Content:   mui.View(app.View),
 		})
-		setMainMenu(mainWin, platform.MainMenuActions{
+		setMainMenu(platform.MainMenuActions{
 			Settings: app.OpenSettings,
 			Backup:   app.Backup,
 		})
@@ -230,16 +231,17 @@ func runSeed(n int, dir string) {
 		summary.Inbox, summary.Completed, summary.Overdue, summary.Today, summary.ThisWeek, summary.ThisMonth, summary.Project, summary.Subtask)
 }
 
-// setMainMenu gives the main window its menu bar (备份… / 设置…). On macOS
-// the menu bar belongs to the app, elsewhere to the window, so the frameless
-// Quick Capture window gets none.
-func setMainMenu(mainWin *mygo.Window, actions platform.MainMenuActions) {
-	menu := platform.NewMainMenu(actions)
-	if runtime.GOOS == "darwin" {
-		mygo.App.SetMenu(menu)
+// setMainMenu gives the app its menu bar on macOS alone, where the menu bar
+// belongs to the application and every app has one (备份… / 设置…). On
+// Windows and Linux the window has none: the settings gear at the window's
+// bottom corner and the settings window's 备份数据… do what the 文件 menu
+// did, as a menu bar with a lone 文件 on top of the window was out of
+// place.
+func setMainMenu(actions platform.MainMenuActions) {
+	if runtime.GOOS != "darwin" {
 		return
 	}
-	mainWin.SetMenu(menu)
+	mygo.App.SetMenu(platform.NewMainMenu(actions))
 }
 
 // checkDeadlines runs the morning Deadline notification check until ctx is
@@ -263,12 +265,10 @@ func checkDeadlines(ctx context.Context, notifier *appui.DeadlineNotifier) {
 	}
 }
 
-// dataDir is the local data directory: %LOCALAPPDATA%\todo on Windows,
-// ~/.cache/todo elsewhere. It never sits in a cloud-synced folder.
+// dataDir is the local data directory: the one the user chose in the
+// settings (datadir), or %LOCALAPPDATA%\todo on Windows and ~/.cache/todo
+// elsewhere. It never sits in a cloud-synced folder unless the user put it
+// there.
 func dataDir() (string, error) {
-	base, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(base, "todo"), nil
+	return datadir.Current()
 }

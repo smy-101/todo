@@ -159,6 +159,49 @@ func (s *Service) Anytime(ctx context.Context) ([]Task, error) {
 	return out, nil
 }
 
+// Upcoming lists unfinished Tasks whose Planned Date is later than today,
+// grouped by calendar month: everything that is still ahead, including what
+// lies beyond This Month (下周三 in January, seen from December) and so in
+// no other View. Months come in order, a month's Tasks by Planned Date and
+// then in Order, and each section's Start and End are the first and the
+// last day of its month; a month with no Tasks is left out.
+func (s *Service) Upcoming(ctx context.Context) ([]TaskSection, error) {
+	todayStr := s.today()
+	tasks, err := s.store.UnfinishedTasks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("core: list upcoming: %w", err)
+	}
+	byMonth := make(map[string][]Task)
+	for _, task := range tasks {
+		if len(task.PlannedDate) != len(dateLayout) || task.PlannedDate <= todayStr {
+			continue
+		}
+		byMonth[task.PlannedDate[:7]] = append(byMonth[task.PlannedDate[:7]], task)
+	}
+	months := make([]string, 0, len(byMonth))
+	for month := range byMonth {
+		months = append(months, month)
+	}
+	sort.Strings(months)
+	sections := make([]TaskSection, 0, len(months))
+	for _, month := range months {
+		monthTasks := byMonth[month]
+		sort.SliceStable(monthTasks, func(i, j int) bool {
+			return monthTasks[i].PlannedDate < monthTasks[j].PlannedDate
+		})
+		start, err := time.Parse(monthLayout, month)
+		if err != nil {
+			return nil, fmt.Errorf("core: list upcoming: month %q: %w", month, err)
+		}
+		sections = append(sections, TaskSection{
+			Start: start.Format(dateLayout),
+			End:   start.AddDate(0, 1, -1).Format(dateLayout),
+			Tasks: monthTasks,
+		})
+	}
+	return sections, nil
+}
+
 // CompletedByWeek lists completed Tasks grouped by the week they were
 // completed in, calculated from the configured week start. Each section's Start
 // and End are the first and last day of that week; weeks with no completed

@@ -9,16 +9,23 @@ import (
 	"todo/core"
 )
 
+// shortcutDialogShown reports whether the shortcut dialog is open: it is
+// the only place that lists Ctrl+Alt+B (the window's footer has a 快捷键
+// button of its own).
+func shortcutDialogShown(tt *mui.Tester) bool {
+	return tt.HasExactText("Ctrl+Alt+B")
+}
+
 func TestQuestionMarkOpensShortcutDialogListingEveryShortcut(t *testing.T) {
 	h := newHarness(t)
 
 	h.tt.Key(mui.Shift, mui.KeySlash)
-	if !h.tt.HasExactText("快捷键") {
+	if !shortcutDialogShown(h.tt) {
 		t.Fatalf("? did not open the shortcut dialog; texts %q", h.tt.Texts())
 	}
 	for _, keys := range []string{
 		"Enter", "Space", "Ctrl+E", "Delete",
-		"Ctrl+1…6", "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6",
+		"Ctrl+1…7", "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7",
 		"Ctrl+F", "Ctrl+→", "Ctrl+←", "Ctrl+V", "Ctrl+,", "Ctrl+Alt+B", "?", "Esc",
 	} {
 		if !h.tt.HasExactText(keys) {
@@ -33,18 +40,31 @@ func TestQuestionMarkOpensShortcutDialogListingEveryShortcut(t *testing.T) {
 	if err := h.tt.Click("关闭"); err != nil {
 		t.Fatalf("close shortcuts dialog: %v", err)
 	}
-	if h.tt.HasExactText("快捷键") {
+	if shortcutDialogShown(h.tt) {
 		t.Errorf("shortcut dialog still shown after closing; texts %q", h.tt.Texts())
 	}
 
 	// ? toggles it open again, and Escape closes the dialog.
 	h.tt.Key(mui.Shift, mui.KeySlash)
-	if !h.tt.HasExactText("快捷键") {
+	if !shortcutDialogShown(h.tt) {
 		t.Fatalf("second ? did not open the shortcut dialog; texts %q", h.tt.Texts())
 	}
 	h.tt.Key(0, mui.KeyEscape)
-	if h.tt.HasExactText("快捷键") {
+	if shortcutDialogShown(h.tt) {
 		t.Errorf("Escape did not close the shortcut dialog; texts %q", h.tt.Texts())
+	}
+	// The footer's button opens it too, and its 关闭 closes it.
+	if err := h.tt.Click("快捷键"); err != nil {
+		t.Fatalf("open the shortcuts from the footer: %v", err)
+	}
+	if !shortcutDialogShown(h.tt) {
+		t.Fatalf("the footer's 快捷键 did not open the dialog; texts %q", h.tt.Texts())
+	}
+	if err := h.tt.Click("关闭"); err != nil {
+		t.Fatalf("close shortcuts dialog: %v", err)
+	}
+	if shortcutDialogShown(h.tt) {
+		t.Errorf("shortcut dialog still shown after closing; texts %q", h.tt.Texts())
 	}
 	h.noUntracked()
 }

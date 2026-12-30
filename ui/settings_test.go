@@ -33,6 +33,17 @@ type fakeSystemHost struct {
 	saveErr   error
 	// saveBlock, when set, holds the dialog open until closed.
 	saveBlock chan struct{}
+
+	// pickPath is what PickDirectory returns; pickErr its error; pickBlock,
+	// when set, holds the picker open until closed.
+	pickPath  string
+	pickErr   error
+	pickBlock chan struct{}
+	// dataDirs records the directories SetDataDir was asked to remember;
+	// dataDirErr makes it fail. relaunches counts Relaunch calls.
+	dataDirs   []string
+	dataDirErr error
+	relaunches int
 }
 
 func newFakeSystemHost(dataDir string) *fakeSystemHost {
@@ -81,6 +92,24 @@ func (f *fakeSystemHost) SetAutostart(enabled bool) error {
 }
 
 func (f *fakeSystemHost) DataDir() string { return f.dataDir }
+
+func (f *fakeSystemHost) PickDirectory() (string, error) {
+	path, err, block := f.pickPath, f.pickErr, f.pickBlock
+	if block != nil {
+		<-block
+	}
+	return path, err
+}
+
+func (f *fakeSystemHost) SetDataDir(dir string) error {
+	if f.dataDirErr != nil {
+		return f.dataDirErr
+	}
+	f.dataDirs = append(f.dataDirs, dir)
+	return nil
+}
+
+func (f *fakeSystemHost) Relaunch() { f.relaunches++ }
 
 // switchChecked reports whether the switch named label is on.
 func switchChecked(t *testing.T, tt *mui.Tester, label string) bool {

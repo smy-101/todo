@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"todo/internal/datadir"
 )
 
 func TestParseFlagsLeavesANormalStartAlone(t *testing.T) {
@@ -77,4 +79,24 @@ func TestSeedRunHelper(t *testing.T) {
 	}
 	os.Args = []string{"todo", "-seed", "5", "-seed-dir", dir}
 	main()
+}
+
+// TestDataDirFollowsTheDirectoryTheUserChose: the app opens its data in the
+// directory remembered for it, and in the default one until one is.
+func TestDataDirFollowsTheDirectoryTheUserChose(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", base)
+	t.Setenv("LOCALAPPDATA", base)
+
+	defaultDir, err := dataDir()
+	if err != nil || defaultDir != filepath.Join(base, "todo") {
+		t.Fatalf("dataDir() = %q, %v; want the default %q", defaultDir, err, filepath.Join(base, "todo"))
+	}
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := datadir.Remember(moved); err != nil {
+		t.Fatalf("remember %s: %v", moved, err)
+	}
+	if got, err := dataDir(); err != nil || got != moved {
+		t.Errorf("dataDir() after the change = %q, %v; want %q", got, err, moved)
+	}
 }

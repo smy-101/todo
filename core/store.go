@@ -31,6 +31,7 @@ type Store interface {
 	RestoreTaskCascade(ctx context.Context, task Task, attachments []Attachment) error
 	PurgeTask(ctx context.Context, task Task, attachments []Attachment) error
 	ChildrenTasks(ctx context.Context, parentType, parentID string, includeDeleted bool) ([]Task, error)
+	TasksByIDs(ctx context.Context, ids []string) ([]Task, error)
 	ProjectTasks(ctx context.Context, projectID string, includeDeleted bool) ([]Task, error)
 	InboxTasks(ctx context.Context) ([]Task, error)
 	InboxAllTasks(ctx context.Context) ([]Task, error)

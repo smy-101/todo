@@ -152,9 +152,10 @@ func TestSidebarCountsUnfinishedTasksPerView(t *testing.T) {
 	h.restart()
 
 	// 收件箱 2 (the completed one does not count), 今天 2 with 1 逾期,
-	// 本周 3 (the two today's and tomorrow's), 本月 3, 随时 1.
-	if got, want := bareBadges(h.tt), []string{"2", "2", "3", "3", "1"}; !slices.Equal(got, want) {
-		t.Errorf("sidebar badges = %v, want %v (收件箱 2, 今天 2, 本周 3, 本月 3, 随时 1); texts %q", got, want, h.tt.Texts())
+	// 本周 3 (the two today's and tomorrow's), 本月 3, 未来 2 (tomorrow's
+	// and next week's), 随时 1.
+	if got, want := bareBadges(h.tt), []string{"2", "2", "3", "3", "2", "1"}; !slices.Equal(got, want) {
+		t.Errorf("sidebar badges = %v, want %v (收件箱 2, 今天 2, 本周 3, 本月 3, 未来 2, 随时 1); texts %q", got, want, h.tt.Texts())
 	}
 	if !h.tt.HasExactText("1 逾期") {
 		t.Errorf("Today's overdue badge missing; texts %q", h.tt.Texts())
@@ -175,7 +176,7 @@ func TestSidebarCountsUnfinishedTasksPerView(t *testing.T) {
 	if want := []string{"今天逾期", "已完成任务"}; !slices.Equal(got, want) {
 		t.Fatalf("completed = %v, want %v", got, want)
 	}
-	if got, want := bareBadges(h.tt), []string{"2", "1", "2", "2", "1"}; !slices.Equal(got, want) {
+	if got, want := bareBadges(h.tt), []string{"2", "1", "2", "2", "2", "1"}; !slices.Equal(got, want) {
 		t.Errorf("sidebar badges after completing = %v, want %v; texts %q", got, want, h.tt.Texts())
 	}
 	if h.tt.HasExactText("1 逾期") {
@@ -625,7 +626,7 @@ func TestRescheduleToastNamesTheNewDate(t *testing.T) {
 func TestSidebarItemsNameTheirShortcut(t *testing.T) {
 	h := newHarness(t)
 	for label, shortcut := range map[string]string{
-		"收件箱": "Ctrl+1", "今天": "Ctrl+2", "本周": "Ctrl+3", "本月": "Ctrl+4", "随时": "Ctrl+5", "已完成": "Ctrl+6",
+		"收件箱": "Ctrl+1", "今天": "Ctrl+2", "本周": "Ctrl+3", "本月": "Ctrl+4", "未来": "Ctrl+5", "随时": "Ctrl+6", "已完成": "Ctrl+7",
 	} {
 		info, ok := h.tt.AccessByRole(mui.RoleTreeItem, label)
 		if !ok {
@@ -646,7 +647,7 @@ func TestCountsRefreshAfterWritesNotViewSwitches(t *testing.T) {
 	if got, want := bareBadges(h.tt), []string{"1"}; !slices.Equal(got, want) {
 		t.Fatalf("badges at start = %v, want %v", got, want)
 	}
-	h.tt.Key(mui.Cmd, mui.Key5)
+	h.tt.Key(mui.Cmd, mui.Key6)
 	h.tt.Key(mui.Cmd, mui.Key1)
 	if got, want := bareBadges(h.tt), []string{"1"}; !slices.Equal(got, want) {
 		t.Errorf("badges after switching views = %v, want %v", got, want)

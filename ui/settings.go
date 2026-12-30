@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -17,8 +18,10 @@ import (
 
 // SystemHost is the OS side of the settings window and Backup: rebinding
 // the global Quick Capture shortcut (and pausing it while a new one is
-// recorded), the login item, the save-file dialog and the data directory.
-// platform.SystemHost is the production implementation; tests supply a fake.
+// recorded), the login item, the save-file dialog, the data directory and
+// its change (a directory picker, remembering the new location and starting
+// the app again). platform.SystemHost is the production implementation;
+// tests supply a fake.
 type SystemHost interface {
 	BindHotkey(accelerator string) error
 	PauseHotkey()
@@ -26,6 +29,13 @@ type SystemHost interface {
 	SaveFileDialog(name string) (string, error)
 	SetAutostart(enabled bool) error
 	DataDir() string
+	// PickDirectory asks for a directory and returns it, or "" when the
+	// user cancels.
+	PickDirectory() (string, error)
+	// SetDataDir records dir as the data directory for the app's next start.
+	SetDataDir(dir string) error
+	// Relaunch quits the app and starts it again.
+	Relaunch()
 }
 
 // SetSystemHost wires the OS side of the settings window and Backup. Without
@@ -77,7 +87,10 @@ func (a *App) loadSettingsInto(settings core.Settings) {
 // persisted by core: the week start feeds This Week, This Month and
 // Rollover; a recorded hotkey rebinds the global shortcut; the login item
 // follows its switch; the Deadline notification switch is read by the next
-// morning check. The data directory is shown read-only.
+// morning check. The data section shows the data directory, which can be
+// changed (the app copies its data there and restarts), and makes the
+// Backup, which the menu bar's 文件 menu offered before there was a settings
+// button instead.
 func (a *App) settingsDialog() {
 	mui.Dialog(a.settingsOpen, func(panel mui.Element) {
 		panel.Style(s.Width(520))
@@ -97,7 +110,20 @@ func (a *App) settingsDialog() {
 				mui.Field("截止日通知", func() {
 					mui.Switch(a.deadlineNotify, "").OnChange(a.onDeadlineNotifyChange)
 				}).Description("截止日当天 " + deadlineNotifyClock() + " 提醒一次当天到期的任务；计划日不提醒。")
-				mui.Field("数据目录", func() { mui.Text(a.dataDir) })
+			})
+			mui.Text("数据").Style(groupTitleStyle)
+			mui.Form(func() {
+				mui.Field("数据目录", func() {
+					mui.Row().Style(fieldRowStyle).Children(func() {
+						mui.Text(a.dataDirText()).Style(s.Grow(1), s.MinWidth(0), s.NoWrap(true))
+						mui.Show(func() bool { return a.system != nil }, func() {
+							mui.Button("更改…").OnClick(a.changeDataDir).Style(s.NoShrink(true))
+						})
+					})
+				}).Description("数据库和附件保存在这里。更改后应用会把数据复制到新目录并重启；原目录的数据保留。")
+				mui.Field("备份", func() {
+					mui.Row().Children(func() { mui.Button("备份数据…").OnClick(a.Backup) })
+				}).Description("生成 todo-backup-<日期>.zip：数据库的一致快照和全部附件。")
 			})
 			mui.Show(func() bool { return a.settingsError.Get() != "" }, func() {
 				mui.Text(func() string { return a.settingsError.Get() }).
@@ -108,6 +134,134 @@ func (a *App) settingsDialog() {
 			})
 		})
 	})
+}
+
+// dataDirText is what the settings window shows as the data directory.
+func (a *App) dataDirText() string {
+	if a.dataDir == "" {
+		return "未配置"
+	}
+	return a.dataDir
+}
+
+// changeDataDir asks for a new data directory with the system's picker, off
+// the main thread so the window stays responsive, and asks to confirm the
+// change once one is chosen. Cancelling the picker does nothing. The picker
+// itself is modal, so no second one opens while it is up.
+func (a *App) changeDataDir() {
+	if a.system == nil {
+		a.showNotice("无法更改数据目录", "未配置目录选择器")
+		return
+	}
+	c := a.ctx
+	go func() {
+		dir, err := a.system.PickDirectory()
+		if err != nil {
+			log.Printf("ui: data directory picker: %v", err)
+			c.Post(func() { a.showNotice("无法更改数据目录", err.Error()) })
+			return
+		}
+		if dir == "" {
+			return
+		}
+		c.Post(func() { a.askRelocate(dir) })
+	}()
+}
+
+// askRelocate checks the chosen directory and asks to confirm the change:
+// the current directory and one that already holds a database are refused
+// with the reason, anything else is put to the relocateDialog.
+func (a *App) askRelocate(dir string) {
+	dir = filepath.Clean(dir)
+	if !filepath.IsAbs(dir) {
+		a.showNotice("无法更改数据目录", "请选择一个完整的目录路径："+dir)
+		return
+	}
+	if a.dataDir != "" && samePath(a.dataDir, dir) {
+		a.showNotice("数据目录未更改", "选的就是当前目录："+dir)
+		return
+	}
+	if _, err := os.Stat(filepath.Join(dir, "todo.db")); err == nil {
+		a.showNotice("无法更改数据目录", dir+" 里已经有 todo.db。请换一个空目录，以免覆盖那里的数据。")
+		return
+	}
+	a.relocateDir = dir
+	a.relocatePrompt.Set(true)
+}
+
+// relocateDialog asks before copying the data set into another directory
+// and restarting from there; 取消 has the focus, so Enter alone changes
+// nothing.
+func (a *App) relocateDialog() {
+	mui.AlertDialog(
+		a.relocatePrompt,
+		"更改数据目录？",
+		func() string {
+			message := "应用会把全部数据（数据库和附件）复制到：\n" + a.relocateDir +
+				"\n然后重启，并从新位置读取。当前目录里的数据原样保留，确认无误后可以自行删除。"
+			if cloudSynced(a.relocateDir) {
+				message += "\n\n注意：这个目录看起来由云盘同步管理，数据库放在那里可能被锁定或损坏。"
+			}
+			return message
+		},
+		mui.AlertButton{Label: "取消"},
+		mui.AlertButton{Label: "复制并重启", OnClick: a.relocate},
+	)
+}
+
+// relocate copies the data set into the chosen directory, records it as
+// the data directory and relaunches the app, which then opens its data
+// from there. The copy runs off the main thread; a failure at either step
+// leaves the app on its current directory and says why, and nothing is
+// switched until the copy is complete.
+func (a *App) relocate() {
+	if a.system == nil || a.dataDirBusy {
+		return
+	}
+	dir := a.relocateDir
+	a.dataDirBusy = true
+	c := a.ctx
+	go func() {
+		err := a.svc.CopyDataTo(context.Background(), dir)
+		if err == nil {
+			err = a.system.SetDataDir(dir)
+		}
+		c.Post(func() {
+			a.dataDirBusy = false
+			if err != nil {
+				log.Printf("ui: change data directory to %s: %v", dir, err)
+				a.showNotice("无法更改数据目录", err.Error())
+				return
+			}
+			a.settingsOpen.Set(false)
+			a.system.Relaunch()
+		})
+	}()
+}
+
+// samePath reports whether a and b name the same directory, apart from
+// separators and, on Windows, case.
+func samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// cloudSynced reports whether dir looks like it is managed by a cloud
+// drive's sync client, where SQLite's locking is unreliable (ADR-0002).
+func cloudSynced(dir string) bool {
+	lower := strings.ToLower(filepath.ToSlash(dir))
+	for _, mark := range []string{
+		"onedrive", "dropbox", "icloud", "google drive", "googledrive",
+		"nutstore", "坚果云", "baidunetdisk", "百度网盘", "aliyundrive", "阿里云盘",
+	} {
+		if strings.Contains(lower, mark) {
+			return true
+		}
+	}
+	return false
 }
 
 // onHotkeyRecording releases the global shortcut while the user records a

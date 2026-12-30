@@ -7,7 +7,7 @@ import (
 	mui "github.com/egoist/mygo/ui"
 )
 
-func TestCompletedViewGroupsByCompletionWeekViaCtrl6AndWeekStart(t *testing.T) {
+func TestCompletedViewGroupsByCompletionWeekViaCtrl7AndWeekStart(t *testing.T) {
 	h := newHarness(t)
 	h.completeOn(time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC), "上周完成")
 	h.completeOn(time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC), "周一完成")
@@ -18,7 +18,7 @@ func TestCompletedViewGroupsByCompletionWeekViaCtrl6AndWeekStart(t *testing.T) {
 	h.now = time.Date(2027, 1, 6, 9, 0, 0, 0, time.UTC)
 	h.restart()
 
-	h.tt.Key(mui.Cmd, mui.Key6)
+	h.tt.Key(mui.Cmd, mui.Key7)
 	if got := exactCount(h.tt, "已完成"); got != 2 {
 		t.Errorf("已完成 texts = %d, want sidebar item and heading; texts %q", got, h.tt.Texts())
 	}

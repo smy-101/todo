@@ -25,6 +25,7 @@ ui/                  mygo 原生 UI：三栏外壳、行内编辑、拖拽、快
 platform/            薄封装：托盘、全局热键、菜单、通知、开机自启、文件对话框
 internal/uuid/       UUID v4 生成
 internal/seed/       10k 性能验证用的示例数据生成（todo -seed）
+internal/datadir/    数据目录：默认位置，以及用户改过的位置（指针文件）
 scripts/build-windows.sh   Windows 交叉编译 + NSIS 安装包
 scripts/windows/            实机验证脚本：seed.ps1、verify-first-run.ps1
 mygo.json            打包配置：应用名 Todo、identifier dev.shimy.todo、版本 1.0.0、产物目录 build
@@ -66,7 +67,9 @@ go test -run '^$' -bench BenchmarkQueriesWithTenThousandTasks -benchmem ./core  
 go run .          # 或直接运行构建出的 Todo.exe
 ```
 
-启动后主窗口打开、托盘常驻；关闭主窗口只是隐藏，退出用托盘菜单「退出」。默认全局热键 `Alt+Space` 打开快速捕获，默认开机自启，两者都可在「设置…」里改。
+启动后主窗口打开、托盘常驻；关闭主窗口只是隐藏，退出用托盘菜单「退出」。默认全局热键 `Alt+Space` 打开快速捕获，默认开机自启，两者都可在设置里改。Windows 上没有菜单栏：窗口右下角的齿轮（或 `Ctrl+,`）打开设置，左下角的「快捷键」（或 `?`）列出全部快捷键，备份也在设置窗口里。
+
+任务行最左边是圆形的完成勾选框，点它就完成任务（和 `Space` 一样）；视图标题行里的「+」（和 `Enter` 一样）新建任务，在**今天** / **本周** / **本月** 视图新建的任务会直接把**计划日**设为今天，在**未来**设为明天，所以它会留在你新建它的视图里；在**未来**里能看到计划到本月之后的任务（比如 12 月里写下的「下周三」）。**收件箱**里，有子任务的任务会像项目一样展开它们；在其它列表里，子任务的行首会标出它属于哪个任务，详情面板的「子任务」组也会列出它们。
 
 ### 开发参数：`-seed N`
 
@@ -97,13 +100,18 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\seed.ps1 -ExePath .\bui
 
 ## 数据目录
 
-`%LOCALAPPDATA%\todo\`（不会落进 OneDrive 之类可能被云盘接管的目录；ADR-0002）。Linux / macOS 开发时是 `~/.cache/todo`、`~/Library/Caches/todo`。
+默认在 `%LOCALAPPDATA%\todo\`（不会落进 OneDrive 之类可能被云盘接管的目录；ADR-0002）。Linux / macOS 开发时是 `~/.cache/todo`、`~/Library/Caches/todo`。
+
+可以在设置窗口的「数据目录 › 更改…」换到别处（ADR-0003）：选一个空目录，确认后应用用 `VACUUM INTO` 生成一致快照、把 `attachments\` 一并复制过去，把新路径写进默认目录下的 `data-location.json`，然后自动重启并从新位置打开。**原目录的数据保留不动**，确认新位置没问题后自己删。目标目录里已经有 `todo.db` 时会被拒绝，以免覆盖那里的数据；选到看起来由云盘同步管理的目录时确认框会警告但不禁止。下一次启动会先读这个指针文件：删掉它（或删掉整个默认目录里的 `data-location.json`）就回到默认目录；指针有效但那个目录已经不在了，应用会在那里新建一个空库。
 
 ```
-%LOCALAPPDATA%\todo\
-  todo.db            SQLite 数据库（WAL 模式；同时会有 todo.db-wal、todo.db-shm）
-  attachments\       内嵌附件，内容寻址：<sha256 前 2 位>\<sha256>
+%LOCALAPPDATA%\todo\                     ← 默认目录；换过之后它只剩指针文件，也可被删去
+  data-location.json  仅改过数据目录才有：{"dir": "D:\\todo-data"}
+  todo.db             SQLite 数据库（WAL 模式；同时会有 todo.db-wal、todo.db-shm）
+  attachments\        内嵌附件，内容寻址：<sha256 前 2 位>\<sha256>
 ```
+
+下文的 `%LOCALAPPDATA%\todo\` 都指当前数据目录（改过的话以设置窗口里显示的路径为准）。
 
 - **device id**：首次启动在 `device` 表生成一行 UUID v4（连同机器名与创建时间），之后保持不变，是为将来同步准备的设备标识。
 - **首启检查**：`scripts/windows/verify-first-run.ps1` 启动 exe、等待 `todo.db` 出现、从数据库文件（含 `-wal`）里用正则找出 device id、结束进程并报告 PASS / FAIL。
@@ -119,19 +127,19 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\verify-first-run.ps1 -E
 
 ## 备份与恢复
 
-菜单「文件 › 备份…」（或 `Ctrl+Alt+B`）选择保存位置，生成 `todo-backup-<日期>.zip`：内含 `todo.db`（`VACUUM INTO` 的一致快照）与整个 `attachments\` 目录。仅链接的附件不会被打包。v1 没有导入功能，也没有自动备份。
+设置窗口里的「备份数据…」（或 `Ctrl+Alt+B`）选择保存位置，生成 `todo-backup-<日期>.zip`：内含 `todo.db`（`VACUUM INTO` 的一致快照）与整个 `attachments\` 目录。仅链接的附件不会被打包。v1 没有导入功能，也没有自动备份。
 
 **恢复** = 用 zip 里的快照数据库替换现有数据：
 
 1. 托盘菜单「退出」，确认 Todo 没在运行（`Alt+Space` 不再弹出快速捕获）。
-2. **先备份现有数据**：菜单「备份…」再做一份，或直接复制整个 `%LOCALAPPDATA%\todo\` 到别处。
-3. 解压 zip，把其中的 `todo.db` 覆盖到 `%LOCALAPPDATA%\todo\todo.db`，并删除同目录下残留的 `todo.db-wal`、`todo.db-shm`（旧的事务日志不能配新数据库）。
-4. 把 zip 里的 `attachments\` 合并回 `%LOCALAPPDATA%\todo\attachments\`。
+2. **先备份现有数据**：设置窗口「备份数据…」再做一份，或直接复制整个数据目录到别处。
+3. 解压 zip，把其中的 `todo.db` 覆盖到数据目录下的 `todo.db`，并删除同目录下残留的 `todo.db-wal`、`todo.db-shm`（旧的事务日志不能配新数据库）。
+4. 把 zip 里的 `attachments\` 合并回数据目录下的 `attachments\`。
 5. 重新启动 Todo。
 
 ## 快捷键
 
-与窗口里按 `?` 打开的浮层一致（Ctrl 在 macOS 上是 Cmd）。
+与窗口里按 `?` 打开的浮层一致（Ctrl 在 macOS 上是 Cmd）。任务行开头的圆圈是勾选框，点它完成（与 `Space` 一样）；视图标题行里的「+」是新建任务（与 `Enter` 一样）；不用键盘也能完成这两件事。
 
 | 按键 | 作用 |
 |---|---|
@@ -139,7 +147,7 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\verify-first-run.ps1 -E
 | `Space` | 完成选中任务 |
 | `Ctrl+E` | 编辑选中任务标题 |
 | `Delete` | 软删除选中任务 |
-| `Ctrl+1` … `Ctrl+6` | 切换视图：收件箱 / 今天 / 本周 / 本月 / 随时 / 已完成 |
+| `Ctrl+1` … `Ctrl+7` | 切换视图：收件箱 / 今天 / 本周 / 本月 / 未来 / 随时 / 已完成 |
 | `Ctrl+F` | 搜索当前列表 |
 | `Ctrl+→` / `Ctrl+←` | 计划日后移 / 前移一天 |
 | `Alt+↑` / `Alt+↓` | 选中任务上移 / 下移一位（不用拖拽） |

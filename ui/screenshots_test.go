@@ -69,10 +69,12 @@ func TestRenderScreenshots(t *testing.T) {
 		{"today-more-menu", func(h *harness) { h.openMore() }, func(h *harness) { h.tt.CloseMenu() }},
 		{"week", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key3) }, nil},
 		{"month", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key4) }, nil},
+		{"upcoming", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key5) }, nil},
+		{"anytime", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key6) }, nil},
 		{"review", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key1); click(t, h, "周回顾") }, nil},
 		{"project", func(h *harness) { click(t, h, "个人网站改版") }, nil},
 		{"goal", func(h *harness) { click(t, h, "今年跑 500 公里") }, nil},
-		{"completed", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key6) }, nil},
+		{"completed", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key7) }, nil},
 		{"trash", func(h *harness) { h.tt.Key(mui.Cmd, mui.Key1); click(t, h, "回收站") }, nil},
 		{"settings", func(h *harness) { h.tt.Key(mui.Cmd, mui.KeyComma) }, func(h *harness) { click(t, h, "关闭") }},
 		{"shortcuts", func(h *harness) { h.tt.Key(mui.Shift, mui.KeySlash) }, func(h *harness) { click(t, h, "关闭") }},
@@ -104,10 +106,19 @@ func TestRenderScreenshots(t *testing.T) {
 	}
 }
 
+// click clicks the element labeled or showing label, scrolling the sidebar
+// to bring a sidebar item into view first when it is below the sidebar's
+// visible end, as its last items are at the minimum window size, where the
+// footer takes some of the height.
 func click(t *testing.T, h *harness, label string) {
 	t.Helper()
 	if err := h.tt.Click(label); err != nil {
-		t.Fatalf("click %q: %v", label, err)
+		h.tt.Scroll(mui.Point{X: 100, Y: 300}, 0, 200)
+		if err := h.tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+		h.tt.Scroll(mui.Point{X: 100, Y: 300}, 0, -200)
+		h.tt.MoveTo(mui.Point{X: 1, Y: 1})
 	}
 }
 
@@ -156,17 +167,25 @@ func newSampleHarness(t *testing.T) *harness {
 	}
 	// Inbox: dateless, with a Deadline, one of each overdue.
 	create("整理周报素材", "", "", "把本周的会议纪要和数据汇总到这里")
-	create("回复张三的邮件", "", "2026-12-28", "")
+	reply := create("回复张三的邮件", "", "2026-12-28", "")
+	h.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: reply.ID}, "整理答复要点")
+	h.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: reply.ID}, "核对附件大小")
 	create("订机票", "", "2026-12-20", "")
 	done := create("买牛奶", "", "", "")
 	// Today and This Week.
 	create("写周报", "2026-12-29", "", "先列三件最重要的事\n再写数据部分")
 	create("晨跑 5 km", "2026-12-28", "", "")
 	create("复盘会议", "2026-12-29", "2026-12-27", "")
+	review := create("整理会议纪要", "2026-12-29", "", "")
+	// A dated Task's undated Subtask: in Anytime, where it names its parent.
+	h.createTaskIn(core.TaskParent{Type: core.ParentTask, ID: review.ID}, "通知李四改期")
 	create("准备分享", "2026-12-30", "", "讲 mygo 的列表虚拟化")
 	create("体检预约", "2026-12-31", "", "")
 	create("跨年聚餐", "2027-01-03", "", "")
 	create("下周同步会", "2027-01-04", "", "")
+	// Beyond This Month, where only Upcoming lists them.
+	create("下周三去西湖", "2027-01-06", "", "")
+	create("换护照", "2027-02-10", "", "")
 	create("交材料", "2026-12-21", "", "")
 	// A finished Task for the Weekly Review, and a completed one in the Inbox.
 	h.now = time.Date(2026, 12, 28, 18, 0, 0, 0, time.UTC)

@@ -69,7 +69,7 @@ func (a *App) visibleRows() []taskRowItem {
 		return nil
 	}
 	query := strings.TrimSpace(a.searchQuery.Get())
-	if view == viewWeek || view == viewMonth || view == viewCompleted {
+	if view == viewWeek || view == viewMonth || view == viewUpcoming || view == viewCompleted {
 		sections := a.sections.Get()
 		if query != "" {
 			sections = filterSectionsBySearch(sections, a.searchMatchSet())
@@ -87,9 +87,9 @@ func (a *App) visibleRows() []taskRowItem {
 	}
 	hits := a.searchMatchSet()
 	visible := hits
-	_, inProject := projectIDFromView(view)
-	_, inGoal := goalIDFromView(view)
-	if inProject || inGoal {
+	// In the Views that show a tree (the Inbox, a Project, a Goal) a
+	// matched Subtask appears with the Tasks above it.
+	if isTreeView(view) {
 		visible = a.treeSearchVisible(hits)
 	}
 	out := make([]taskRowItem, 0, len(rows))
@@ -106,61 +106,91 @@ func (a *App) buildRows(all []core.Task, view string, collapsed []string, showCo
 	for _, id := range collapsed {
 		collapsedSet[id] = true
 	}
-	var out []taskRowItem
-	rootType, rootID := "", ""
+	if !isTreeView(view) {
+		var out []taskRowItem
+		for _, task := range all {
+			if task.CompletedAt != nil && !showCompleted {
+				continue
+			}
+			out = append(out, taskRowItem{Task: task})
+		}
+		return out
+	}
+	// A tree View lists Tasks under their parent: a Project's and a Goal's
+	// Tasks, nested as Subtasks, and the Inbox's own Tasks with theirs.
+	children := make(map[string][]core.Task)
+	var roots []core.Task
 	if projectID, ok := projectIDFromView(view); ok {
-		rootType, rootID = core.ParentProject, projectID
-	}
-	if goalID, ok := goalIDFromView(view); ok {
-		rootType, rootID = core.ParentGoal, goalID
-	}
-	if rootType != "" {
-		children := make(map[string][]core.Task)
-		var roots []core.Task
 		for _, task := range all {
 			switch task.ParentType {
 			case core.ParentTask:
 				children[task.ParentID] = append(children[task.ParentID], task)
 			default:
-				if task.ParentType == rootType && task.ParentID == rootID {
+				if task.ParentType == core.ParentProject && task.ParentID == projectID {
 					roots = append(roots, task)
 				}
 			}
 		}
-		sortSiblings(roots)
-		for id := range children {
-			sortSiblings(children[id])
-		}
-		var walk func(tasks []core.Task, depth int)
-		walk = func(tasks []core.Task, depth int) {
-			for _, task := range tasks {
-				if task.CompletedAt != nil && !showCompleted {
-					continue
-				}
-				kids := children[task.ID]
-				hasChildren := len(kids) > 0
-				isCollapsed := hasChildren && collapsedSet[task.ID]
-				out = append(out, taskRowItem{
-					Task:        task,
-					Depth:       depth,
-					HasChildren: hasChildren,
-					Collapsed:   isCollapsed,
-				})
-				if hasChildren && !isCollapsed {
-					walk(kids, depth+1)
+	} else if goalID, ok := goalIDFromView(view); ok {
+		for _, task := range all {
+			switch task.ParentType {
+			case core.ParentTask:
+				children[task.ParentID] = append(children[task.ParentID], task)
+			default:
+				if task.ParentType == core.ParentGoal && task.ParentID == goalID {
+					roots = append(roots, task)
 				}
 			}
 		}
-		walk(roots, 0)
-		return out
-	}
-	for _, task := range all {
-		if task.CompletedAt != nil && !showCompleted {
-			continue
+	} else {
+		for _, task := range all {
+			if task.ParentType == core.ParentTask {
+				children[task.ParentID] = append(children[task.ParentID], task)
+			} else if task.ParentType == "" {
+				roots = append(roots, task)
+			}
 		}
-		out = append(out, taskRowItem{Task: task})
 	}
+	var out []taskRowItem
+	sortSiblings(roots)
+	for id := range children {
+		sortSiblings(children[id])
+	}
+	var walk func(tasks []core.Task, depth int)
+	walk = func(tasks []core.Task, depth int) {
+		for _, task := range tasks {
+			if task.CompletedAt != nil && !showCompleted {
+				continue
+			}
+			kids := children[task.ID]
+			hasChildren := len(kids) > 0
+			isCollapsed := hasChildren && collapsedSet[task.ID]
+			out = append(out, taskRowItem{
+				Task:        task,
+				Depth:       depth,
+				HasChildren: hasChildren,
+				Collapsed:   isCollapsed,
+			})
+			if hasChildren && !isCollapsed {
+				walk(kids, depth+1)
+			}
+		}
+	}
+	walk(roots, 0)
 	return out
+}
+
+// isTreeView reports whether view lists its Tasks as a tree, Subtasks
+// indented under their parent: the Inbox, a Project and a Goal. The dated
+// Views and Anytime list Tasks flat.
+func isTreeView(view string) bool {
+	if _, ok := projectIDFromView(view); ok {
+		return true
+	}
+	if _, ok := goalIDFromView(view); ok {
+		return true
+	}
+	return view == viewInbox
 }
 
 func sortSiblings(tasks []core.Task) {
@@ -202,11 +232,13 @@ func removeString(list []string, want string) []string {
 	return out
 }
 
-// taskRow is one Task's row: its title, an Overdue badge, its Rollover
-// count, its dates as chips and, as the row is hovered or chosen, the
-// actions that set a date it has none of and roll an Overdue Task over.
-// Dragging still moves it; its context menu offers the same without the
-// pointer, with 上移 and 下移 to order it among its siblings.
+// taskRow is one Task's row: a check box that completes it, its title, an
+// Overdue badge, its Rollover count, its dates as chips and, as the row is
+// hovered or chosen, the actions that set a date it has none of and roll an
+// Overdue Task over. A Subtask whose parent is not listed above it names
+// its parent in a chip before its title. Dragging still moves it; its
+// context menu offers the same without the pointer, with 上移 and 下移 to
+// order it among its siblings.
 func (a *App) taskRow(item taskRowItem, r mui.ListRow) {
 	if item.Header != "" {
 		a.sectionHeaderRow(item)
@@ -244,11 +276,27 @@ func (a *App) taskRow(item taskRowItem, r mui.ListRow) {
 	actionsShow := func() bool { return hovered.Get() || r.Selected() }
 	mui.Row().Style(taskRowStyle).Children(func() {
 		mui.Box().Style(s.Width(float32(item.Depth)*18), s.NoShrink(true))
+		a.taskCheck(task)
 		a.dragHandle(task)
 		if item.HasChildren {
 			a.collapseToggle(item)
 		} else {
 			mui.Box().Style(s.Width(18), s.NoShrink(true))
+		}
+		// A Subtask listed without its parent above it says whose it is. The
+		// parent is a memo, so the signals it reads are read in a binding.
+		if item.Depth == 0 && task.ParentType == core.ParentTask {
+			parent := mui.NewMemoFunc(func() core.Task {
+				if p, ok := a.parentOf(task); ok {
+					return p
+				}
+				return core.Task{}
+			}, func(a, b core.Task) bool { return a.Equal(b) })
+			mui.Show(func() bool { return parent.Get().ID != "" }, func() {
+				mui.Box().Style(parentChipStyle).
+					Tooltip(func() string { return "所属任务：" + parent.Get().Title }).
+					Children(func() { mui.Text(func() string { return parent.Get().Title }).Style(s.NoWrap(true)) })
+			})
 		}
 		mui.EditableText(title).
 			Style(s.Grow(1), s.MinWidth(0),
@@ -272,6 +320,59 @@ func (a *App) taskRow(item taskRowItem, r mui.ListRow) {
 		a.rowDateField(task, datePlanned, actionsShow)
 		a.rowDateField(task, dateDeadline, actionsShow)
 	})
+}
+
+// taskCheck is a Task's check box: a round box before its title, empty
+// until the Task is done and filled once it is, that completes the Task
+// when clicked (Space does the same). It only completes: a completed Task
+// is not reopened from here, as v1 has no reopening, so clicking a filled
+// box leaves it as it is. Assistive technology reads it as the check box
+// of the Task, checked while the Task is done.
+func (a *App) taskCheck(task core.Task) mui.Element {
+	completed := task.CompletedAt != nil
+	done := mui.NewSignal(completed)
+	// The watch runs once as it is made, with the box as it is; only a
+	// change away from that is a click.
+	mui.Watch(done.Get, func(on, _ bool) {
+		if on == completed {
+			return
+		}
+		if on {
+			a.completeTask(task.ID)
+			return
+		}
+		// Turned off again by a click on a filled box: nothing undoes a
+		// completion, so the box goes back to as it was.
+		done.Set(completed)
+	})
+	return mui.CheckboxBase(done).
+		Label("完成："+task.Title).
+		Tooltip("完成 · Space").
+		// The box's radius, so the focus ring Tab draws around the check box
+		// is round as well.
+		Style(s.NoShrink(true), s.Padding(0), s.Margin(0, space1, 0, 0), s.Radius(8)).
+		Children(func() {
+			mui.Box().Style(
+				s.Width(16),
+				s.Height(16),
+				s.Radius(8),
+				s.BorderWidth(1.5),
+				s.BorderColor(s.Palette.TextMuted),
+				// The ring takes the accent as the pointer rests on the check box.
+				s.GroupHover(s.BorderColor(s.Palette.Accent)),
+				s.Dynamic(func() s.Attr {
+					if !done.Get() {
+						return s.Attr{}
+					}
+					return s.Of(s.Background(s.Palette.Text), s.BorderWidth(0))
+				}),
+			).
+				Children(func() {
+					mui.Show(done, func() {
+						mui.Icon(checkIcon).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Background))
+					})
+				})
+		})
 }
 
 // rowAction is a quiet button in a row that shows while show says so,

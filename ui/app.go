@@ -23,6 +23,7 @@ type Service interface {
 	ThisWeek(ctx context.Context) ([]core.TaskSection, error)
 	ThisMonth(ctx context.Context) ([]core.TaskSection, error)
 	Anytime(ctx context.Context) ([]core.Task, error)
+	Upcoming(ctx context.Context) ([]core.TaskSection, error)
 	CompletedByWeek(ctx context.Context) ([]core.TaskSection, error)
 	SearchTasks(ctx context.Context, tasks []core.Task, query string) ([]core.Task, error)
 	WeeklyReview(ctx context.Context) (core.WeeklyReview, error)
@@ -49,6 +50,7 @@ type Service interface {
 	SetDeadlineNotify(ctx context.Context, enabled bool) (core.Settings, error)
 	DueDeadlineNotifications(ctx context.Context) ([]core.Task, error)
 	Backup(ctx context.Context, w io.Writer) error
+	CopyDataTo(ctx context.Context, dir string) error
 	PreviewQuickCapture(text string) core.QuickCapturePreview
 	QuickCapture(ctx context.Context, text string) (core.Task, error)
 
@@ -65,6 +67,9 @@ type Service interface {
 	ProjectCanComplete(ctx context.Context, projectID string) (bool, error)
 	ProjectDeadlineOverdue(project core.Project) bool
 	ProjectForTask(ctx context.Context, taskID string) (core.Project, bool, error)
+	Subtasks(ctx context.Context, taskID string) ([]core.Task, error)
+	ParentTask(ctx context.Context, taskID string) (core.Task, bool, error)
+	ParentsOf(ctx context.Context, tasks []core.Task) (map[string]core.Task, error)
 	MoveTask(ctx context.Context, id string, parent core.TaskParent) (core.Task, error)
 	ReorderTasks(ctx context.Context, parent core.TaskParent, orderedIDs []string) ([]core.Task, error)
 
@@ -102,6 +107,7 @@ const (
 	viewToday     = "today"
 	viewWeek      = "week"
 	viewMonth     = "month"
+	viewUpcoming  = "upcoming"
 	viewAnytime   = "anytime"
 	viewCompleted = "completed"
 	viewReview    = "review"
@@ -109,7 +115,7 @@ const (
 )
 
 var viewKeys = [...]mui.Key{
-	mui.Key1, mui.Key2, mui.Key3, mui.Key4, mui.Key5, mui.Key6,
+	mui.Key1, mui.Key2, mui.Key3, mui.Key4, mui.Key5, mui.Key6, mui.Key7,
 }
 
 // fixedViews are the sidebar's fixed Views in order, with their icon and
@@ -122,14 +128,15 @@ var fixedViews = [...]struct {
 	{viewToday, "今天", "Ctrl+2", todayIcon},
 	{viewWeek, "本周", "Ctrl+3", weekIcon},
 	{viewMonth, "本月", "Ctrl+4", monthIcon},
-	{viewAnytime, "随时", "Ctrl+5", anytimeIcon},
+	{viewUpcoming, "未来", "Ctrl+5", upcomingIcon},
+	{viewAnytime, "随时", "Ctrl+6", anytimeIcon},
 	{viewReview, "周回顾", "", reviewIcon},
-	{viewCompleted, "已完成", "Ctrl+6", completedIcon},
+	{viewCompleted, "已完成", "Ctrl+7", completedIcon},
 	{viewTrash, "回收站", "", trashIcon},
 }
 
 var viewIDs = [...]string{
-	viewInbox, viewToday, viewWeek, viewMonth, viewAnytime, viewCompleted,
+	viewInbox, viewToday, viewWeek, viewMonth, viewUpcoming, viewAnytime, viewCompleted,
 }
 
 // The styles of the shell, from the tokens in theme.go.
@@ -199,6 +206,26 @@ var (
 		dangerChipStyle,
 		s.Padding(0, space1+2),
 		s.FontSize(fontMicro),
+	)
+	// footerStyle is the bar along the window's bottom edge: the keyboard
+	// help at its start and the settings at its end, on the sidebar's
+	// layer with a hairline above.
+	footerStyle = s.Of(
+		s.Width(s.Fill),
+		s.NoShrink(true),
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Padding(space1, space3),
+		s.Background(colorLayer),
+		s.BorderWidth(1, 0, 0, 0),
+		s.BorderColor(s.Palette.Border),
+	)
+	// parentChipStyle names, on a Subtask's row in a View that does not
+	// show its parent above it, the Task it belongs to.
+	parentChipStyle = s.Of(
+		chipStyle,
+		s.TextColor(s.Palette.TextMuted),
+		s.MaxWidth(180),
 	)
 )
 
@@ -308,6 +335,23 @@ type App struct {
 	// purgePrompt asks to confirm purging purgeTarget from the Trash.
 	purgePrompt *mui.Signal[bool]
 	purgeTarget purgeRequest
+
+	// subtasks are the chosen Task's Subtasks, as the details panel lists
+	// them; parentTask is the Task the chosen Task is a Subtask of, ""
+	// when it is not one.
+	subtasks   *mui.Signal[[]core.Task]
+	parentTask *mui.Signal[core.Task]
+	// parents maps a Subtask's id to the Task it belongs to, for the rows of
+	// the current View whose parent is not itself in the list; see
+	// loadParents.
+	parents *mui.Signal[map[string]core.Task]
+
+	// relocatePrompt asks to confirm copying the data set into relocateDir
+	// and restarting from there; dataDirBusy is set while the copy runs.
+	// Main thread only.
+	relocatePrompt *mui.Signal[bool]
+	relocateDir    string
+	dataDirBusy    bool
 }
 
 // purgeRequest names what the Trash is asked to purge: a Task, a Project
@@ -422,6 +466,10 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 		completePromptProject: mui.NewSignal(""),
 		completePromptTitle:   mui.NewSignal(""),
 		purgePrompt:           mui.NewSignal(false),
+		subtasks:              mui.NewSignalFunc(nil, tasksEqual),
+		parentTask:            mui.NewSignalFunc(core.Task{}, func(a, b core.Task) bool { return a.Equal(b) }),
+		parents:               mui.NewSignalFunc(map[string]core.Task{}, parentsEqual),
+		relocatePrompt:        mui.NewSignal(false),
 	}
 	for i := range a.repeatWeekdays {
 		a.repeatWeekdays[i] = mui.NewSignal(false)
@@ -434,8 +482,8 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 // View is the window's view: the three-pane shell, in the app's light and
 // dark themes, which follow the desktop's appearance.
 func (a *App) View() {
-	// Kept for what starts outside the window's handlers, as the menu bar's
-	// 备份…, and needs to post its result back to them.
+	// Kept for what starts outside the window's handlers, as Backup and the
+	// data directory picker, and needs to post its result back to them.
 	a.ctx = mui.Current()
 	useAppTheme(a.ctx)
 	rows := mui.NewMemoFunc(a.visibleRows, rowItemsEqual)
@@ -459,14 +507,35 @@ func (a *App) View() {
 		}).
 			Limits(mui.SplitLimits{FirstMin: 160, FirstMax: 280}).
 			Label("侧栏宽度").
-			Style(s.Width(s.Fill), s.Height(s.Fill))
+			// The panes take the room the footer along the bottom edge leaves.
+			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+		a.windowFooter()
 		a.completeProjectPrompt()
 		a.attachmentDialogs()
 		a.noticeDialog()
 		a.goalFormDialog()
 		a.settingsDialog()
+		a.relocateDialog()
 		a.shortcutsDialog()
 		a.purgeConfirmDialog()
+	})
+}
+
+// windowFooter is the bar along the window's bottom edge, under the three
+// panes: the keyboard help at its start and, at the far end, the settings,
+// where the menu bar's 文件 menu stood before. Both are also keys (? and
+// Ctrl+,).
+func (a *App) windowFooter() {
+	mui.Row().Style(footerStyle).Label("底部栏").Children(func() {
+		mui.Button("快捷键").
+			Tooltip("快捷键 · ?").
+			OnClick(a.toggleShortcuts).
+			Style(quietButtonStyle)
+		mui.Spacer()
+		mui.Button("").Label("设置").Tooltip("设置 · Ctrl+,").
+			OnClick(a.OpenSettings).
+			Style(iconButtonStyle).
+			Children(func() { mui.Icon(settingsIcon).Style(s.Width(16), s.Height(16)) })
 	})
 }
 
@@ -495,7 +564,7 @@ func (a *App) installShortcuts() {
 
 func (a *App) selectView(id string) {
 	switch id {
-	case viewInbox, viewToday, viewWeek, viewMonth, viewAnytime, viewCompleted, viewReview, viewTrash:
+	case viewInbox, viewToday, viewWeek, viewMonth, viewUpcoming, viewAnytime, viewCompleted, viewReview, viewTrash:
 	default:
 		return
 	}
@@ -553,6 +622,8 @@ func (a *App) viewItem(id string, icon *mui.SVG, label, shortcut string) {
 			a.countBadge(func(c viewCounts) int { return c.Week })
 		case viewMonth:
 			a.countBadge(func(c viewCounts) int { return c.Month })
+		case viewUpcoming:
+			a.countBadge(func(c viewCounts) int { return c.Upcoming })
 		case viewAnytime:
 			a.countBadge(func(c viewCounts) int { return c.Anytime })
 		}
@@ -601,7 +672,7 @@ func (a *App) countBadge(n func(viewCounts) int) {
 // core lists them; zero for a View whose count could not be read is kept
 // at its last value rather than shown wrong (refreshCounts).
 type viewCounts struct {
-	Inbox, Today, TodayOverdue, Week, Month, Anytime int
+	Inbox, Today, TodayOverdue, Week, Month, Upcoming, Anytime int
 }
 
 // refreshCounts reads the counts of the sidebar's fixed Views from core.
@@ -639,6 +710,13 @@ func (a *App) refreshCounts(loaded string, tasks []core.Task, sections []core.Ta
 		c.Month = countSections(month)
 	} else {
 		log.Printf("ui: count this month: %v", err)
+	}
+	if loaded == viewUpcoming {
+		c.Upcoming = countSections(sections)
+	} else if upcoming, err := a.svc.Upcoming(ctx); err == nil {
+		c.Upcoming = countSections(upcoming)
+	} else {
+		log.Printf("ui: count upcoming: %v", err)
 	}
 	if loaded == viewAnytime {
 		c.Anytime = countUnfinished(tasks)
@@ -718,6 +796,11 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 					Style(listStyle)
 				list.Children(func() {
 					mui.Text(func() string { return a.emptyListText() }).Style(emptyStyle)
+					// Where a Task can be created, the empty state offers the
+					// button too, not just the key.
+					mui.Show(func() bool { return canCreateIn(a.view.Get()) }, func() {
+						mui.Button("新建任务").OnClick(a.startCreating).Style(quietButtonStyle, s.Align(s.Start))
+					})
 				})
 				// Enter creates a new row even while the list has focus; OnActivate is
 				// left to the double-click that edits the title in place.
@@ -746,24 +829,32 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 }
 
 // pageHeader is the head of the list pane: the View's title and a count
-// summary at its start, the search, the details toggle and the more menu
-// at its end; under it, for a Project, the Project's Deadline and Goal.
+// summary at its start, the new Task's button, the search, the details
+// toggle (while the details are hidden) and the more menu at its end; under
+// it, for a Project, the Project's Deadline and Goal.
 func (a *App) pageHeader() {
 	mui.Row().Style(headerRowStyle).Children(func() {
 		mui.Text(func() string { return a.viewHeading() }).Style(headingStyle)
 		a.viewSummary()
 		mui.Spacer()
+		// The new Task's button, for the Views a Task can be created in; Enter
+		// does the same.
+		mui.Show(func() bool { return canCreateIn(a.view.Get()) }, func() {
+			mui.Button("").Label("新建任务").Tooltip("新建任务 · Enter").
+				OnClick(a.startCreating).
+				Style(iconButtonStyle).
+				Children(func() { mui.Icon(plusIcon).Style(s.Width(16), s.Height(16)) })
+		})
 		mui.Button("").Label("搜索当前列表").Tooltip("搜索当前列表 · Ctrl+F").
 			OnClick(a.openSearch).
 			Style(iconButtonStyle).
 			Children(func() { mui.Icon(searchIcon).Style(s.Width(16), s.Height(16)) })
 		a.searchBox()
-		mui.Button(func() string {
-			if a.detailsOpen.Get() {
-				return "隐藏详情"
-			}
-			return "显示详情"
-		}).OnClick(func() { a.detailsOpen.Set(!a.detailsOpen.Peek()) }).Style(quietButtonStyle)
+		// The details panel has its own 隐藏详情 in its title row; here a
+		// 显示详情 only while it is hidden, when the list has the room.
+		mui.Show(func() bool { return !a.detailsOpen.Get() }, func() {
+			mui.Button("显示详情").OnClick(func() { a.detailsOpen.Set(true) }).Style(quietButtonStyle)
+		})
 		a.moreMenu()
 	})
 	currentProject := mui.NewMemoFunc(func() []string {
@@ -779,6 +870,17 @@ func (a *App) pageHeader() {
 			a.projectGoalSelect(id)
 		})
 	})
+}
+
+// canCreateIn reports whether a new Task can be created in view: every
+// View that lists Tasks, but the Completed, the Weekly Review and the
+// Trash, which only show what happened.
+func canCreateIn(view string) bool {
+	switch view {
+	case viewCompleted, viewReview, viewTrash:
+		return false
+	}
+	return true
 }
 
 // viewSummary is the sentence after the heading: how many Tasks the View
@@ -857,7 +959,7 @@ func (a *App) summaryParts() []summaryPart {
 		if n := len(a.trashTasks.Get()) + len(a.trashProjects.Get()) + len(a.trashGoals.Get()); n > 0 {
 			parts = append(parts, summaryPart{text: fmt.Sprintf("%d 项", n)})
 		}
-	case viewWeek, viewMonth:
+	case viewWeek, viewMonth, viewUpcoming:
 		countTasks(flattenSections(a.sections.Get()))
 	case viewCompleted:
 		if n := countSections(a.sections.Get()); n > 0 {
@@ -940,7 +1042,14 @@ func (a *App) detailsPane() {
 			}
 		}).
 		Children(func() {
-			mui.Text("详情").Style(detailsTitleStyle)
+			// The panel's title, with the button that hides it at its end.
+			mui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center)).Children(func() {
+				mui.Text("详情").Style(detailsTitleStyle, s.Grow(1))
+				mui.Button("").Label("隐藏详情").Tooltip("隐藏详情").
+					OnClick(func() { a.detailsOpen.Set(false) }).
+					Style(iconButtonStyle).
+					Children(func() { mui.Icon(closeIcon).Style(s.Width(16), s.Height(16)) })
+			})
 			mui.Column().Style(detailsBodyStyle).Children(func() {
 				mui.Show(func() bool { return a.selected.Get() != "" }, func() {
 					mui.For(selectedIDs, func(id string) string { return id }, a.taskDetails)
@@ -952,7 +1061,8 @@ func (a *App) detailsPane() {
 }
 
 // taskDetails is the details of the selected Task, in groups: its title,
-// dates, belonging, Repeat Rule, Subtasks, Attachments and notes.
+// dates, belonging (its parent Task when it is a Subtask, its Project and
+// Goal), Repeat Rule, Subtasks, Attachments and notes.
 func (a *App) taskDetails(id string) {
 	mui.Text(func() string {
 		if task, ok := a.taskByID(id); ok {
@@ -967,6 +1077,14 @@ func (a *App) taskDetails(id string) {
 		})
 	})
 	a.detailGroup("归属", func() {
+		// A Subtask says which Task it is one of, here where it can be
+		// edited; a View that lists it flat repeats it on its row.
+		mui.Show(func() bool { return a.parentTask.Get().ID != "" }, func() {
+			mui.Row().Style(fieldRowStyle).Children(func() {
+				mui.Text("所属任务").Style(fieldLabelStyle)
+				mui.Text(func() string { return a.parentTask.Get().Title }).Style(s.NoWrap(true))
+			})
+		})
 		mui.Row().Style(fieldRowStyle).Children(func() {
 			mui.Text("所属项目").Style(fieldLabelStyle)
 			a.projectSelect()
@@ -985,6 +1103,12 @@ func (a *App) taskDetails(id string) {
 		})
 	})
 	a.detailGroup("子任务", func() {
+		mui.Column().Style(s.Width(s.Fill), s.Gap(space1)).Children(func() {
+			mui.For(a.subtasks, func(task core.Task) string { return task.ID }, a.subtaskRow)
+			mui.Show(func() bool { return len(a.subtasks.Get()) == 0 }, func() {
+				mui.Text("还没有子任务").Style(mutedStyle)
+			})
+		})
 		subDraft := mui.NewSignal("")
 		mui.TextInput(subDraft).
 			Placeholder("添加子任务…").
@@ -1010,11 +1134,81 @@ func (a *App) detailGroup(title string, content func()) {
 	mui.Column().Style(s.Width(s.Fill), s.Gap(space2)).Children(content)
 }
 
+// subtaskRow is one of the chosen Task's Subtasks in the details panel: a
+// check box that completes it and its title, edited in place.
+func (a *App) subtaskRow(task core.Task) {
+	title := mui.NewSignal(task.Title)
+	mui.Watch(title.Get, func(value, _ string) {
+		if value == task.Title {
+			return
+		}
+		if err := a.rename(task.ID, value); err != nil {
+			title.Set(task.Title)
+			return
+		}
+		a.reloadDetails()
+	})
+	mui.Row().Style(hoverRowStyle).Children(func() {
+		a.taskCheck(task)
+		mui.EditableText(title).
+			Label(task.Title).
+			Style(s.Grow(1), s.MinWidth(0), s.When(task.CompletedAt != nil,
+				s.Strikethrough(true),
+				s.TextColor(s.Palette.TextMuted),
+			))
+	})
+}
+
 func (a *App) onSelectedChange(id, _ string) {
 	a.loadNotesFor(id, "")
 	a.loadTaskProject(id, "")
 	a.loadTaskGoal(id, "")
 	a.loadRepeatFor(id)
+	a.loadAttachments(id)
+	a.loadSubtasks(id)
+	a.loadParentTask(id)
+}
+
+// loadSubtasks reads the chosen Task's Subtasks for the details panel; none
+// while nothing is chosen.
+func (a *App) loadSubtasks(id string) {
+	if id == "" {
+		a.subtasks.Set(nil)
+		return
+	}
+	tasks, err := a.svc.Subtasks(context.Background(), id)
+	if err != nil {
+		log.Printf("ui: load subtasks: %v", err)
+		tasks = nil
+	}
+	a.subtasks.Set(tasks)
+}
+
+// loadParentTask reads the Task the chosen Task is a Subtask of, for the
+// details panel; none while nothing is chosen or when it is not one.
+func (a *App) loadParentTask(id string) {
+	if id == "" {
+		a.parentTask.Set(core.Task{})
+		return
+	}
+	parent, ok, err := a.svc.ParentTask(context.Background(), id)
+	if err != nil {
+		log.Printf("ui: load parent task: %v", err)
+		return
+	}
+	if !ok {
+		parent = core.Task{}
+	}
+	a.parentTask.Set(parent)
+}
+
+// reloadDetails rereads what the details panel shows of the chosen Task
+// besides its own fields: its Subtasks, its parent Task and its
+// Attachments, after a write that may have changed them.
+func (a *App) reloadDetails() {
+	id := a.selected.Peek()
+	a.loadSubtasks(id)
+	a.loadParentTask(id)
 	a.loadAttachments(id)
 }
 
@@ -1080,9 +1274,10 @@ func (a *App) commitDraft() {
 		parent = core.TaskParent{Type: core.ParentGoal, ID: goalID}
 	}
 	task, err := a.svc.CreateTask(context.Background(), core.NewTask{
-		Title:      text,
-		ParentType: parent.Type,
-		ParentID:   parent.ID,
+		Title:       text,
+		ParentType:  parent.Type,
+		ParentID:    parent.ID,
+		PlannedDate: a.draftPlannedDate(),
 	})
 	if err != nil {
 		if !errors.Is(err, core.ErrEmptyTitle) {
@@ -1092,18 +1287,47 @@ func (a *App) commitDraft() {
 	}
 	a.reload()
 	a.selected.Set(task.ID)
+	// A Task created in Anytime has no parent yet, so it belongs to the
+	// Inbox; say so, as it would not show up where it was made.
+	if a.view.Peek() == viewAnytime && parent.Type == "" {
+		a.toast("已加入收件箱：归到项目、目标或主任务后才会出现在随时")
+	}
 }
 
+// draftPlannedDate is the Planned Date a Task created in the current View
+// starts with, so that it shows up where it was made rather than falling
+// into the Inbox: a dated View gives its first day that is not past, today
+// for Today, This Week and This Month and tomorrow for Upcoming. In the
+// Inbox, a Project and a Goal the Task starts without a date.
+func (a *App) draftPlannedDate() string {
+	today := a.svc.TodayDate()
+	switch a.view.Peek() {
+	case viewToday, viewWeek, viewMonth:
+		return today
+	case viewUpcoming:
+		return dayOffset(today, 1)
+	}
+	return ""
+}
+
+// createSubtask adds a Subtask under parentID with the typed title. The
+// Subtask takes its parent's Planned Date, so it shows in the same dated
+// Views as its parent; it is chosen, so the panel now shows it.
 func (a *App) createSubtask(parentID string, draft *mui.Signal[string]) {
 	text := draft.Peek()
 	draft.Set("")
 	if text == "" {
 		return
 	}
+	planned := ""
+	if parent, ok := a.taskByID(parentID); ok {
+		planned = parent.PlannedDate
+	}
 	task, err := a.svc.CreateTask(context.Background(), core.NewTask{
-		Title:      text,
-		ParentType: core.ParentTask,
-		ParentID:   parentID,
+		Title:       text,
+		ParentType:  core.ParentTask,
+		ParentID:    parentID,
+		PlannedDate: planned,
 	})
 	if err != nil {
 		if !errors.Is(err, core.ErrEmptyTitle) {
@@ -1125,10 +1349,13 @@ func (a *App) deleteSelected() {
 }
 
 // reload reads the current View from core again after a write, and the
-// sidebar's counts with it, reusing what the View loaded where it can.
+// sidebar's counts with it, reusing what the View loaded where it can; what
+// the details panel shows of the chosen Task besides its own fields is
+// reread too.
 func (a *App) reload() {
 	a.loadView(a.view.Peek())
 	a.refreshCounts(a.view.Peek(), a.tasks.Peek(), a.sections.Peek())
+	a.reloadDetails()
 }
 
 // Reload refreshes the main window's current View from core, for a write
@@ -1137,7 +1364,6 @@ func (a *App) Reload() {
 	a.reload()
 	a.reloadProjects()
 	a.reloadGoals()
-	a.loadAttachments(a.selected.Peek())
 }
 
 func (a *App) loadView(id string) {
@@ -1162,6 +1388,12 @@ func (a *App) loadView(id string) {
 		log.Printf("ui: reload view %q: %v", id, err)
 		return
 	}
+	// A flat View's rows may include Subtasks whose parent is not in the list;
+	// their parents are read before the rows are, so a row can name its
+	// parent as it is made. A tree View lists each Subtask under its parent.
+	if !isTreeView(id) {
+		a.loadParents(tasks)
+	}
 	a.sections.Set(sections)
 	a.tasks.Set(tasks)
 	a.refreshSearch(a.searchQuery.Peek())
@@ -1184,6 +1416,34 @@ func (a *App) loadView(id string) {
 	}
 }
 
+// loadParents reads the Tasks that the Subtasks of the list belong to, for
+// the rows whose parent is not itself in the list (a flat View such as
+// Today or Anytime).
+func (a *App) loadParents(tasks []core.Task) {
+	parents, err := a.svc.ParentsOf(context.Background(), tasks)
+	if err != nil {
+		log.Printf("ui: load parents: %v", err)
+		return
+	}
+	a.parents.Set(parents)
+}
+
+// parentOf returns the Task task is a Subtask of, when known: from the
+// current list, where it is always fresh as it is renamed, else from what
+// loadParents read.
+func (a *App) parentOf(task core.Task) (core.Task, bool) {
+	if task.ParentType != core.ParentTask || task.ParentID == "" {
+		return core.Task{}, false
+	}
+	for _, candidate := range a.tasks.Get() {
+		if candidate.ID == task.ParentID {
+			return candidate, true
+		}
+	}
+	parent, ok := a.parents.Get()[task.ID]
+	return parent, ok
+}
+
 func (a *App) viewTasks(id string) ([]core.Task, []core.TaskSection, error) {
 	ctx := context.Background()
 	switch id {
@@ -1195,6 +1455,9 @@ func (a *App) viewTasks(id string) ([]core.Task, []core.TaskSection, error) {
 		return flattenSections(sections), sections, err
 	case viewMonth:
 		sections, err := a.svc.ThisMonth(ctx)
+		return flattenSections(sections), sections, err
+	case viewUpcoming:
+		sections, err := a.svc.Upcoming(ctx)
 		return flattenSections(sections), sections, err
 	case viewCompleted:
 		sections, err := a.svc.CompletedByWeek(ctx)
@@ -1251,6 +1514,8 @@ func (a *App) emptyListText() string {
 		return "本周没有任务，按 Enter 新建任务"
 	case viewMonth:
 		return "本月没有任务，按 Enter 新建任务"
+	case viewUpcoming:
+		return "还没有计划到未来的任务，按 Enter 新建任务"
 	case viewAnytime:
 		return "随时没有任务，按 Enter 新建任务"
 	case viewCompleted:
@@ -1327,6 +1592,19 @@ func tasksEqual(a, b []core.Task) bool {
 	}
 	for i := range a {
 		if !a[i].Equal(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func parentsEqual(a, b map[string]core.Task) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for id, parent := range a {
+		other, ok := b[id]
+		if !ok || !other.Equal(parent) {
 			return false
 		}
 	}

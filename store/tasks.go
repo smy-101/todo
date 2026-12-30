@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"todo/core"
@@ -126,12 +127,28 @@ func (s *Store) InboxTasks(ctx context.Context) ([]core.Task, error) {
 	return s.inboxTasks(ctx, false)
 }
 
-// InboxAllTasks returns uncategorised, dateless Tasks in Order, completed
-// ones included.
+// InboxAllTasks returns the Inbox's Tasks with their Subtasks in Order:
+// the uncategorised, dateless Tasks and, nested under them, every live Task
+// that is a Subtask of one, whatever its own dates (as ProjectTasks does for
+// a Project); completed ones included.
 func (s *Store) InboxAllTasks(ctx context.Context) ([]core.Task, error) {
-	return s.inboxTasks(ctx, true)
+	query := `WITH RECURSIVE tree(id) AS (
+		  SELECT id FROM task WHERE deleted = 0 AND parent_type IS NULL AND planned_date IS NULL
+		  UNION ALL
+		  SELECT t.id FROM task t JOIN tree ON t.parent_type = 'task' AND t.parent_id = tree.id WHERE t.deleted = 0
+		)
+		SELECT ` + taskColumns + ` FROM task WHERE id IN (SELECT id FROM tree)
+		ORDER BY parent_type, parent_id, sort_order, created_at, id`
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("store: query inbox: %w", err)
+	}
+	defer rows.Close()
+	return scanTasks(rows)
 }
 
+// inboxTasks returns uncategorised, dateless Tasks in Order; the zero
+// parent's own Tasks, without their Subtasks.
 func (s *Store) inboxTasks(ctx context.Context, includeCompleted bool) ([]core.Task, error) {
 	query := `SELECT ` + taskColumns + ` FROM task
 		 WHERE deleted = 0
@@ -146,6 +163,35 @@ func (s *Store) inboxTasks(ctx context.Context, includeCompleted bool) ([]core.T
 	}
 	defer rows.Close()
 	return scanTasks(rows)
+}
+
+// TasksByIDs returns the live Tasks with the given ids, deleted ones left
+// out; an id that matches nothing adds no row.
+func (s *Store) TasksByIDs(ctx context.Context, ids []string) ([]core.Task, error) {
+	var out []core.Task
+	// SQLite keeps the number of host parameters small; a long list is asked
+	// in chunks.
+	for start := 0; start < len(ids); start += 500 {
+		end := min(start+500, len(ids))
+		chunk := ids[start:end]
+		query := `SELECT ` + taskColumns + ` FROM task WHERE deleted = 0 AND id IN (` +
+			strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",") + `)`
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := s.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("store: query tasks by ids: %w", err)
+		}
+		tasks, err := scanTasks(rows)
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, tasks...)
+	}
+	return out, nil
 }
 
 // TodayTasks returns unfinished Tasks whose Planned Date is no later than

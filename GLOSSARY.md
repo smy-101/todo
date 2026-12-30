@@ -37,7 +37,7 @@ _Avoid_: file、文件、upload、上传
 ### 时间
 
 **Planned Date（计划日）**:
-使用者打算去做某个 **Task** 的那一天；它决定任务出现在 **Today**、**This Week** 还是 **This Month**。
+使用者打算去做某个 **Task** 的那一天；它决定任务出现在 **Today**、**This Week**、**This Month** 还是 **Upcoming**。
 _Avoid_: start date、when、开始日、执行日
 
 **Deadline（截止日）**:
@@ -76,11 +76,15 @@ _Avoid_: 今日、today list、My Day
 
 **This Week（本周）**:
 一个 **View**：**Planned Date** 落在本周（默认从周一开始）的未完成 **Task**，按天分段。
-_Avoid_: 本周列表、Upcoming、周计划
+_Avoid_: 本周列表、周计划
 
 **This Month（本月）**:
 一个 **View**：**Planned Date** 落在本自然月的未完成 **Task**，按周分段。
 _Avoid_: 月计划、本月列表
+
+**Upcoming（未来）**:
+一个 **View**：**Planned Date** 晚于今天的未完成 **Task**，按月分段，所以计划到下个月或更远的 **Task** 也能被找到。
+_Avoid_: Later、Someday / Maybe、日历、Upcoming 列表
 
 **Anytime（随时）**:
 一个 **View**：已归类但没有 **Planned Date** 的未完成 **Task**。
@@ -115,3 +119,7 @@ _Avoid_: 优先级、priority、排序、sort
 **Backup（备份）**:
 数据库的一致快照和全部 **Attachment** 打成的一个 zip 文件；v1 唯一的备份手段，不是同步。
 _Avoid_: 导出、export、快照、sync、同步
+
+**Data Directory（数据目录）**:
+存放数据库和 **Attachment** 的本地目录，默认在 `%LOCALAPPDATA%\todo`，可在设置里换到别处；换目录只是把整份数据复制过去并从新位置启动，不迁移、不删除原目录。
+_Avoid_: 存储位置、data folder、工作目录

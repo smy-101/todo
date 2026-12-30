@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -79,6 +80,10 @@ type NewTask struct {
 	Notes      string
 	ParentType string
 	ParentID   string
+	// PlannedDate, when set, is the Task's Planned Date: a Task created
+	// in a dated View (Today, This Week, ...) starts out in that View
+	// rather than in the Inbox.
+	PlannedDate string
 }
 
 // TaskPatch describes the fields of a Task to change. Nil fields stay as they
@@ -92,11 +97,12 @@ type TaskPatch struct {
 	RepeatRule  *string
 }
 
-// CreateTask creates an uncategorised, dateless Task in the Inbox. The title
-// is trimmed, and a title that is empty or only whitespace is refused with
-// ErrEmptyTitle.
+// CreateTask creates a Task: in the Inbox unless it has a parent or a
+// Planned Date, which take it to its Project, Goal, parent Task or dated
+// View instead. The title is trimmed, and a title that is empty or only
+// whitespace is refused with ErrEmptyTitle.
 func (s *Service) CreateTask(ctx context.Context, in NewTask) (Task, error) {
-	return s.createTask(ctx, in, "")
+	return s.createTask(ctx, in, in.PlannedDate)
 }
 
 // createTask creates a Task in the Inbox with an optional Planned Date, as
@@ -450,8 +456,10 @@ func (s *Service) ReorderTasks(ctx context.Context, parent TaskParent, orderedID
 	return final, nil
 }
 
-// InboxWithCompleted lists uncategorised, dateless Tasks in Order, completed
-// ones included, so the Inbox list can keep a completed row in place while
+// InboxWithCompleted lists the Inbox's Tasks with their Subtasks, completed
+// ones included, in Order: the uncategorised, dateless Tasks and, under
+// them, every live Task nested below one as a Subtask, so the Inbox list can
+// show a Task's Subtasks beneath it and keep a completed row in place while
 // the user hides or shows completed rows.
 func (s *Service) InboxWithCompleted(ctx context.Context) ([]Task, error) {
 	tasks, err := s.store.InboxAllTasks(ctx)
@@ -459,6 +467,73 @@ func (s *Service) InboxWithCompleted(ctx context.Context) ([]Task, error) {
 		return nil, fmt.Errorf("core: list inbox with completed: %w", err)
 	}
 	return tasks, nil
+}
+
+// Subtasks lists the Tasks that are Subtasks of the Task with the given id,
+// live ones in Order, completed ones included.
+func (s *Service) Subtasks(ctx context.Context, taskID string) ([]Task, error) {
+	if _, err := s.store.GetTask(ctx, taskID); err != nil {
+		return nil, fmt.Errorf("core: list subtasks: %w", err)
+	}
+	tasks, err := s.store.ChildrenTasks(ctx, ParentTask, taskID, false)
+	if err != nil {
+		return nil, fmt.Errorf("core: list subtasks: %w", err)
+	}
+	return tasks, nil
+}
+
+// ParentTask returns the Task the Task with the given id is a Subtask of,
+// and false when it is not a Subtask. A deleted parent is still returned,
+// so a Subtask left behind by a deletion can say whose it was.
+func (s *Service) ParentTask(ctx context.Context, taskID string) (Task, bool, error) {
+	task, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return Task{}, false, fmt.Errorf("core: parent task: %w", err)
+	}
+	if task.ParentType != ParentTask || task.ParentID == "" {
+		return Task{}, false, nil
+	}
+	parent, err := s.store.GetTask(ctx, task.ParentID)
+	if errors.Is(err, ErrNotFound) {
+		return Task{}, false, nil
+	}
+	if err != nil {
+		return Task{}, false, fmt.Errorf("core: parent task: %w", err)
+	}
+	return parent, true, nil
+}
+
+// ParentsOf returns, keyed by a Subtask's id, the Task each of the given
+// Tasks is a Subtask of. A Task that is not a Subtask, or whose parent is
+// gone, has no entry.
+func (s *Service) ParentsOf(ctx context.Context, tasks []Task) (map[string]Task, error) {
+	ids := make([]string, 0, len(tasks))
+	seen := make(map[string]bool, len(tasks))
+	for _, task := range tasks {
+		if task.ParentType != ParentTask || task.ParentID == "" || seen[task.ParentID] {
+			continue
+		}
+		seen[task.ParentID] = true
+		ids = append(ids, task.ParentID)
+	}
+	if len(ids) == 0 {
+		return map[string]Task{}, nil
+	}
+	parents, err := s.store.TasksByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("core: parents of tasks: %w", err)
+	}
+	byID := make(map[string]Task, len(parents))
+	for _, parent := range parents {
+		byID[parent.ID] = parent
+	}
+	out := make(map[string]Task, len(tasks))
+	for _, task := range tasks {
+		if parent, ok := byID[task.ParentID]; ok && task.ParentType == ParentTask {
+			out[task.ID] = parent
+		}
+	}
+	return out, nil
 }
 
 // Completed lists completed Tasks, most recently completed first.
@@ -589,7 +664,8 @@ func (s *Service) Trash(ctx context.Context) ([]Task, error) {
 	return tasks, nil
 }
 
-// Inbox lists uncategorised, unfinished Tasks in Order.
+// Inbox lists the Inbox's own Tasks: uncategorised, dateless, unfinished
+// Tasks in Order, their Subtasks left out (InboxWithCompleted lists them).
 func (s *Service) Inbox(ctx context.Context) ([]Task, error) {
 	tasks, err := s.store.InboxTasks(ctx)
 	if err != nil {
