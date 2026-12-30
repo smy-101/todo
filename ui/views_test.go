@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -60,8 +61,10 @@ func TestThisWeekViewShowsDaySectionsAndPinsOverdueFirst(t *testing.T) {
 	if got := h.top("今天任务"); got >= h.top("12月30日 周三") {
 		t.Errorf("today task Y=%v, want above next day header Y=%v", got, h.top("12月30日 周三"))
 	}
-	if !h.tt.HasExactText("全部顺延到下周一") {
-		t.Errorf("This Week is missing the one-click Rollover button; texts %q", h.tt.Texts())
+	// The one-click Rollover is in the header's more menu while an Overdue
+	// section shows.
+	if items := h.moreMenuItems(); !slices.Contains(items, "全部顺延到下周一") {
+		t.Errorf("This Week's more menu is missing the one-click Rollover: %v", items)
 	}
 	h.noUntracked()
 }
@@ -104,8 +107,8 @@ func TestThisMonthViewShowsWeekSectionsAndPinsOverdueFirst(t *testing.T) {
 	if got := h.top("二十号任务"); got >= h.top("12月21日 – 12月27日") {
 		t.Errorf("twentieth Y=%v, want above next week header Y=%v", got, h.top("12月21日 – 12月27日"))
 	}
-	if !h.tt.HasExactText("全部顺延到下月 1 号") {
-		t.Errorf("This Month is missing the one-click Rollover button; texts %q", h.tt.Texts())
+	if items := h.moreMenuItems(); !slices.Contains(items, "全部顺延到下月 1 号") {
+		t.Errorf("This Month's more menu is missing the one-click Rollover: %v", items)
 	}
 	h.noUntracked()
 }
@@ -161,6 +164,10 @@ func TestRolloverWeekAndMonthUpdatesDatesAndRowCounts(t *testing.T) {
 	if !h.tt.HasExactText("本周逾期") {
 		t.Fatalf("overdue week task not shown; texts %q", h.tt.Texts())
 	}
+	// The row's 顺延 shows as the row is hovered.
+	if err := h.tt.Hover("本周逾期"); err != nil {
+		t.Fatalf("hover the overdue row: %v", err)
+	}
 	if err := h.tt.Click("顺延：本周逾期"); err != nil {
 		t.Fatalf("rollover week task: %v", err)
 	}
@@ -171,8 +178,11 @@ func TestRolloverWeekAndMonthUpdatesDatesAndRowCounts(t *testing.T) {
 	if h.tt.HasExactText("本周逾期") {
 		t.Errorf("rolled task still shown in This Week; texts %q", h.tt.Texts())
 	}
-	if h.tt.HasExactText("全部顺延到下周一") {
-		t.Errorf("one-click Rollover still shown without overdue tasks; texts %q", h.tt.Texts())
+	if !h.tt.HasExactText("已顺延到下周一") {
+		t.Errorf("rollover toast missing; texts %q", h.tt.Texts())
+	}
+	if items := h.moreMenuItems(); slices.Contains(items, "全部顺延到下周一") {
+		t.Errorf("one-click Rollover still offered without overdue tasks: %v", items)
 	}
 
 	// The row shows the Rollover count when the Task appears in another view.
@@ -186,6 +196,9 @@ func TestRolloverWeekAndMonthUpdatesDatesAndRowCounts(t *testing.T) {
 	h.tt.Key(mui.Cmd, mui.Key4)
 	if !h.tt.HasExactText("本月逾期") {
 		t.Fatalf("overdue month task not shown; texts %q", h.tt.Texts())
+	}
+	if err := h.tt.Hover("本月逾期"); err != nil {
+		t.Fatalf("hover the overdue month row: %v", err)
 	}
 	if err := h.tt.Click("顺延：本月逾期"); err != nil {
 		t.Fatalf("rollover month task: %v", err)
@@ -217,9 +230,7 @@ func TestRolloverAllOverdueInWeekView(t *testing.T) {
 	h.restart()
 
 	h.tt.Key(mui.Cmd, mui.Key3)
-	if err := h.tt.Click("全部顺延到下周一"); err != nil {
-		t.Fatalf("click rollover all: %v", err)
-	}
+	h.chooseMore("全部顺延到下周一")
 	for _, task := range []core.Task{first, second} {
 		got := h.stored(task.ID)
 		if got.PlannedDate != "2027-01-04" || got.RolloverCount != 1 {
@@ -236,8 +247,11 @@ func TestRolloverAllOverdueInWeekView(t *testing.T) {
 	if !h.tt.HasExactText("未来任务") {
 		t.Errorf("future task disappeared; texts %q", h.tt.Texts())
 	}
-	if h.tt.HasExactText("全部顺延到下周一") {
-		t.Errorf("rollover-all button still shown with no overdue tasks; texts %q", h.tt.Texts())
+	if !h.tt.HasExactText("已顺延 2 个任务到下周一") {
+		t.Errorf("rollover-all toast missing; texts %q", h.tt.Texts())
+	}
+	if items := h.moreMenuItems(); slices.Contains(items, "全部顺延到下周一") {
+		t.Errorf("rollover-all still offered with no overdue tasks: %v", items)
 	}
 	h.noUntracked()
 }
@@ -260,12 +274,8 @@ func TestWeekStartSwitchChangesWeekSegmentationAndPersists(t *testing.T) {
 		}
 	}
 
-	if err := h.tt.Click("周起始日"); err != nil {
-		t.Fatalf("open week-start select: %v", err)
-	}
-	if err := h.tt.Click("周日"); err != nil {
-		t.Fatalf("choose Sunday week start: %v", err)
-	}
+	// The week start is set in the settings window now, not in the header.
+	h.setWeekStart("周日")
 	if got := h.settings().WeekStart; got != core.WeekStartSunday {
 		t.Fatalf("settings week start = %q, want sunday", got)
 	}
@@ -283,8 +293,8 @@ func TestWeekStartSwitchChangesWeekSegmentationAndPersists(t *testing.T) {
 	if h.tt.HasExactText("1月3日 周日") {
 		t.Errorf("Monday-started last day header still shown; texts %q", h.tt.Texts())
 	}
-	if !h.tt.HasExactText("全部顺延到下周一") {
-		t.Errorf("rollover-all button should still target next Monday; texts %q", h.tt.Texts())
+	if items := h.moreMenuItems(); !slices.Contains(items, "全部顺延到下周一") {
+		t.Errorf("rollover-all should still target next Monday: %v", items)
 	}
 
 	// The setting and the Sunday-started membership survive a restart.

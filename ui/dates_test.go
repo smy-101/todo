@@ -77,8 +77,10 @@ func TestTodayViewShowsOverdueFirstAndExcludesFuture(t *testing.T) {
 	if err := h.tt.Click("今天"); err != nil {
 		t.Fatalf("open Today from sidebar: %v", err)
 	}
-	if !h.tt.HasText("把逾期的改到今天") {
-		t.Fatalf("Today is missing the reschedule button; texts %q", h.tt.Texts())
+	// The reschedule action sits in the header's more menu while any Task
+	// is overdue.
+	if items := h.moreMenuItems(); !slices.Contains(items, "把逾期的改到今天") {
+		t.Fatalf("Today's more menu is missing the reschedule action: %v; texts %q", items, h.tt.Texts())
 	}
 	if h.tt.HasText("明天任务") {
 		t.Errorf("future task shows in Today; texts %q", h.tt.Texts())
@@ -121,9 +123,22 @@ func TestInboxMarksDeadlineOverdueTask(t *testing.T) {
 	if got := exactCount(h.tt, "逾期"); got != 1 {
 		t.Errorf("overdue markers = %d, want 1; texts %q", got, h.tt.Texts())
 	}
-	if !h.tt.HasExactText("截止日：2026-12-28") {
-		t.Errorf("deadline is not shown; texts %q", h.tt.Texts())
+	// A set date is a chip on the row, 计划 12-29; an unset one is no text
+	// at all and takes no room, only an action that shows as the row is
+	// hovered.
+	if !h.tt.HasExactText("截止 12-28") {
+		t.Errorf("deadline chip is not shown; texts %q", h.tt.Texts())
 	}
+	if h.tt.HasText("未设置") || h.tt.HasExactText("+ 计划日") {
+		t.Errorf("unset date should be a hover action, not a text saying so; texts %q", h.tt.Texts())
+	}
+	if err := h.tt.Hover("截止逾期"); err != nil {
+		t.Fatalf("hover the row: %v", err)
+	}
+	if !h.tt.HasExactText("+ 计划日") {
+		t.Errorf("hovered row is missing its planned-date action; texts %q", h.tt.Texts())
+	}
+
 	h.noUntracked()
 }
 
@@ -131,6 +146,11 @@ func TestCalendarPopoverSetsChangesAndClearsDates(t *testing.T) {
 	h := newHarness(t)
 	task := h.addTask("买牛奶")
 
+	// A date the Task does not have is set from an action that shows as the
+	// row is hovered or chosen; it takes no click while it is hidden.
+	if err := h.tt.Hover("买牛奶"); err != nil {
+		t.Fatalf("hover the row: %v", err)
+	}
 	if err := h.tt.Click("截止日：买牛奶"); err != nil {
 		t.Fatalf("open deadline calendar from list row: %v", err)
 	}
@@ -149,7 +169,7 @@ func TestCalendarPopoverSetsChangesAndClearsDates(t *testing.T) {
 	if got.PlannedDate != "" {
 		t.Errorf("planned_date = %q, want empty when only deadline was set", got.PlannedDate)
 	}
-	if !h.tt.HasExactText("截止日：2026-12-30") || !h.tt.HasExactText("计划日：未设置") {
+	if !h.tt.HasExactText("截止 12-30") || !h.tt.HasExactText("+ 计划日") {
 		t.Errorf("row dates not updated; texts %q", h.tt.Texts())
 	}
 
@@ -161,7 +181,7 @@ func TestCalendarPopoverSetsChangesAndClearsDates(t *testing.T) {
 	if got := h.stored(task.ID); got.Deadline != "2026-12-31" {
 		t.Errorf("changed deadline = %q, want 2026-12-31", got.Deadline)
 	}
-	if !h.tt.HasExactText("截止日：2026-12-31") {
+	if !h.tt.HasExactText("截止 12-31") {
 		t.Errorf("row deadline not changed; texts %q", h.tt.Texts())
 	}
 
@@ -174,7 +194,7 @@ func TestCalendarPopoverSetsChangesAndClearsDates(t *testing.T) {
 	if got := h.stored(task.ID); got.Deadline != "" {
 		t.Errorf("deadline after clear = %q, want empty", got.Deadline)
 	}
-	if !h.tt.HasExactText("截止日：未设置") {
+	if !h.tt.HasExactText("+ 截止日") {
 		t.Errorf("row still shows a deadline; texts %q", h.tt.Texts())
 	}
 
@@ -286,11 +306,16 @@ func TestTodayRescheduleOverdueButtonMovesOverdueToToday(t *testing.T) {
 	h.restart()
 
 	h.tt.Key(mui.Cmd, mui.Key2)
-	if got := exactCount(h.tt, "逾期"); got != 3 {
-		t.Fatalf("overdue markers before action = %d, want 3; texts %q", got, h.tt.Texts())
+	if got := exactCount(h.tt, "逾期"); got != 2 {
+		t.Fatalf("overdue markers before action = %d, want 2 (one-day badges); texts %q", got, h.tt.Texts())
 	}
-	if err := h.tt.Click("把逾期的改到今天"); err != nil {
-		t.Fatalf("reschedule overdue to today: %v", err)
+	// The task two days overdue says how many.
+	if !h.tt.HasExactText("逾期 2 天") {
+		t.Errorf("two-day overdue badge missing; texts %q", h.tt.Texts())
+	}
+	h.chooseMore("把逾期的改到今天")
+	if !h.tt.HasExactText("已把 4 个逾期的任务改到今天") {
+		t.Errorf("reschedule toast missing; texts %q", h.tt.Texts())
 	}
 	for _, id := range []string{overdue.ID, overdueTwo.ID, futureDeadlineOverdue.ID, datelessOverdue.ID} {
 		task := h.stored(id)

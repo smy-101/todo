@@ -55,13 +55,9 @@ func TestCompletedViewGroupsByCompletionWeekViaCtrl6AndWeekStart(t *testing.T) {
 		t.Errorf("cross-year week task not above the older week header")
 	}
 
-	// Sunday-start weeks split Jan 3 into the following week.
-	if err := h.tt.Click("周起始日"); err != nil {
-		t.Fatalf("open week-start select: %v", err)
-	}
-	if err := h.tt.Click("周日"); err != nil {
-		t.Fatalf("choose Sunday week start: %v", err)
-	}
+	// Sunday-start weeks split Jan 3 into the following week. The week start
+	// is set in the settings window now, not in the page header.
+	h.setWeekStart("周日")
 	for _, header := range []string{
 		"1月3日 – 1月9日",
 		"12月27日 – 1月2日",

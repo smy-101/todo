@@ -27,8 +27,8 @@ func (a *App) searchBox() {
 			AutoFocus().
 			Label("搜索").
 			Ref(&a.searchInput).
-			Style(s.Width(200))
-		mui.Button("清除搜索").OnClick(a.clearSearch)
+			Style(s.Width(220))
+		mui.Button("清除搜索").Style(quietButtonStyle).OnClick(a.clearSearch)
 	})
 }
 

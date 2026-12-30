@@ -16,6 +16,10 @@ import (
 // repeatNone is the repeat-kind option for a Task with no Repeat Rule.
 const repeatNone = "none"
 
+// repeatNoneDescription is what the details say of a Task with no Repeat
+// Rule; the select shows it, so no line of the details repeats it.
+const repeatNoneDescription = "不重复"
+
 var repeatKindOptions = []string{
 	repeatNone,
 	string(core.RepeatDaily),
@@ -39,7 +43,7 @@ func repeatKindName(kind string) string {
 	case string(core.RepeatMonthly):
 		return "每月几号"
 	default:
-		return "不重复"
+		return repeatNoneDescription
 	}
 }
 
@@ -51,8 +55,7 @@ func weekdayAt(index int) time.Weekday {
 // the controls that kind needs, and the Chinese description of the rule the
 // Task stores.
 func (a *App) repeatEditor() {
-	mui.Row().Style(detailDatesStyle).Children(func() {
-		mui.Text("重复").Style(mutedStyle)
+	mui.Row().Style(fieldRowStyle).Children(func() {
 		mui.SelectNamed(a.repeatKind, repeatKindOptions, repeatKindName).
 			Label("重复规则").
 			OnChange(a.onRepeatKindChange).
@@ -75,7 +78,7 @@ func (a *App) repeatEditor() {
 			Style(s.Width(s.Fill))
 	})
 	mui.Show(func() bool { return a.repeatKind.Get() == string(core.RepeatWeekly) }, func() {
-		mui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Wrap(true), s.Gap(6)).Children(func() {
+		mui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Wrap(true), s.Gap(space2)).Children(func() {
 			for i, signal := range a.repeatWeekdays {
 				mui.Checkbox(signal, repeatWeekdayLabels[i]).OnChange(a.persistRepeat)
 			}
@@ -88,7 +91,7 @@ func (a *App) repeatEditor() {
 func (a *App) repeatDescription(id string) string {
 	task, ok := a.taskByID(id)
 	if !ok || task.RepeatRule == "" {
-		return "不重复"
+		return repeatNoneDescription
 	}
 	rule, err := core.ParseRepeatRule(task.RepeatRule)
 	if err != nil {

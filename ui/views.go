@@ -147,28 +147,34 @@ func (a *App) rolloverTask(id string) {
 		return
 	}
 	a.reload()
+	a.toast("已顺延到" + a.rolloverTargetName())
 }
 
+// rolloverOverdue rolls every Overdue Task of the view over (the page
+// header's menu and the Weekly Review's button), and says how many did.
 func (a *App) rolloverOverdue() {
 	ctx := context.Background()
 	if a.view.Peek() == viewReview {
-		if _, err := a.svc.RolloverAllOverdue(ctx); err != nil {
+		moved, err := a.svc.RolloverAllOverdue(ctx)
+		if err != nil {
 			log.Printf("ui: rollover all overdue tasks: %v", err)
 			return
 		}
 		a.reload()
+		a.toast(fmt.Sprintf("已顺延 %d 个任务到%s", len(moved), a.rolloverTargetName()))
 		return
 	}
-	if _, err := a.svc.RolloverOverdue(ctx, a.rolloverPeriod()); err != nil {
+	moved, err := a.svc.RolloverOverdue(ctx, a.rolloverPeriod())
+	if err != nil {
 		log.Printf("ui: rollover overdue tasks: %v", err)
 		return
 	}
 	a.reload()
+	a.toast(fmt.Sprintf("已顺延 %d 个任务到%s", len(moved), a.rolloverTargetName()))
 }
 
-// weekStartSelect is the week-start setting control. It sits in the header
-// of a periodic view for a quick change and in the settings window; both
-// edit the one setting, and a change takes effect at once.
+// weekStartSelect is the week-start setting control in the settings
+// window; a change takes effect at once.
 func (a *App) weekStartSelect() mui.Element {
 	return mui.SelectNamed(a.weekStart, weekStartOptions, weekStartName).
 		Label("周起始日").

@@ -71,8 +71,14 @@ func TestWeeklyReviewRendersThreeBlocksByDayAndNextWeekDays(t *testing.T) {
 		t.Errorf("Tuesday header Y=%v, want above its completed task Y=%v",
 			h.top("12月29日 周二"), h.top("今天完成"))
 	}
+	if _, ok := h.tt.Find("顺延：逾期任务"); ok {
+		t.Errorf("per-row Rollover shows without the pointer over the row; texts %q", h.tt.Texts())
+	}
+	if err := h.tt.Hover("逾期任务"); err != nil {
+		t.Fatalf("hover the overdue task: %v", err)
+	}
 	if _, ok := h.tt.Find("顺延：逾期任务"); !ok {
-		t.Errorf("overdue task is missing its per-row Rollover button; texts %q", h.tt.Texts())
+		t.Errorf("hovered overdue task is missing its per-row Rollover button; texts %q", h.tt.Texts())
 	}
 	if !h.tt.HasExactText("全部顺延到下周一") {
 		t.Errorf("Weekly Review is missing the one-click Rollover button; texts %q", h.tt.Texts())
@@ -109,7 +115,11 @@ func TestWeeklyReviewRolloverSingleAndAllRemoveFromOverdue(t *testing.T) {
 		t.Fatalf("open Weekly Review: %v", err)
 	}
 
-	// Per-row Rollover moves one Task to next Monday and counts it.
+	// Per-row Rollover moves one Task to next Monday and counts it; the
+	// row's 顺延 shows as the row is hovered.
+	if err := h.tt.Hover("逾期一"); err != nil {
+		t.Fatalf("hover the overdue row: %v", err)
+	}
 	if err := h.tt.Click("顺延：逾期一"); err != nil {
 		t.Fatalf("rollover one task: %v", err)
 	}

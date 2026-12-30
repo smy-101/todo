@@ -35,6 +35,9 @@ func TestTrashViewListsRestoresAndGatesPurgeButtons(t *testing.T) {
 	if got := exactCount(h.tt, "回收站"); got != 2 {
 		t.Errorf("回收站 texts = %d, want sidebar item and heading; texts %q", got, h.tt.Texts())
 	}
+	if !h.tt.HasExactText("4 项") {
+		t.Errorf("Trash heading is missing its count; texts %q", h.tt.Texts())
+	}
 	for _, title := range []string{"旧任务", "旧项目", "项目子任务", "旧目标"} {
 		if !h.tt.HasExactText(title) {
 			t.Errorf("Trash is missing %q; texts %q", title, h.tt.Texts())
@@ -89,7 +92,8 @@ func TestTrashViewListsRestoresAndGatesPurgeButtons(t *testing.T) {
 		t.Errorf("Trash not empty after restoring everything; texts %q", h.tt.Texts())
 	}
 
-	// After 30 days in the Trash the purge button becomes enabled and works.
+	// After 30 days in the Trash the purge button becomes enabled; it asks
+	// before purging, with 取消 focused, and purges once confirmed.
 	if _, err := h.svc.DeleteTask(context.Background(), task.ID); err != nil {
 		t.Fatalf("delete task again: %v", err)
 	}
@@ -106,7 +110,26 @@ func TestTrashViewListsRestoresAndGatesPurgeButtons(t *testing.T) {
 		t.Fatal("purge button still disabled at 30 days")
 	}
 	if err := h.tt.Click("彻底清除：旧任务"); err != nil {
-		t.Fatalf("purge old task: %v", err)
+		t.Fatalf("ask to purge old task: %v", err)
+	}
+	if !h.tt.HasExactText("彻底清除？") || !h.tt.Focused("取消") {
+		t.Fatalf("purge confirmation missing or without the focus on 取消; texts %q", h.tt.Texts())
+	}
+	// Cancelling keeps the Task.
+	if err := h.tt.Click("取消"); err != nil {
+		t.Fatalf("cancel purge: %v", err)
+	}
+	if _, err := h.store.GetTask(context.Background(), task.ID); err != nil {
+		t.Fatalf("cancelled purge removed the task: %v", err)
+	}
+	if !h.tt.HasExactText("旧任务") {
+		t.Fatalf("task missing from Trash after cancelling; texts %q", h.tt.Texts())
+	}
+	if err := h.tt.Click("彻底清除：旧任务"); err != nil {
+		t.Fatalf("ask to purge old task again: %v", err)
+	}
+	if err := h.tt.Click("彻底清除"); err != nil {
+		t.Fatalf("confirm purge: %v", err)
 	}
 	if _, err := h.store.GetTask(context.Background(), task.ID); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("purged task err = %v, want ErrNotFound", err)
@@ -145,9 +168,8 @@ func TestTrashRestoreAllButtonRestoresEveryEntity(t *testing.T) {
 	if err := h.tt.Click("回收站"); err != nil {
 		t.Fatalf("open Trash: %v", err)
 	}
-	if err := h.tt.Click("全部恢复"); err != nil {
-		t.Fatalf("restore all: %v", err)
-	}
+	// 全部恢复 sits in the header's more menu.
+	h.chooseMore("全部恢复")
 	if got := titles(h.inbox()); len(got) != 1 || got[0] != "全部恢复任务" {
 		t.Errorf("inbox after restore all = %v, want 全部恢复任务", got)
 	}

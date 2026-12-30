@@ -238,3 +238,21 @@ func TestQuickCaptureEnterWhileComposingDoesNotSubmit(t *testing.T) {
 		t.Errorf("composed text did not land in the capture field; texts %q", h.tt.Texts())
 	}
 }
+
+// TestQuickCaptureHintMentionsDateWords: until a date word is recognized
+// the hint under the field says that 今天, 明天 or 周三 in the line becomes
+// the Planned Date; once one is, the hint names the date alone.
+func TestQuickCaptureHintMentionsDateWords(t *testing.T) {
+	h := newCaptureHarness(t)
+	h.tt.Frame()
+	if !h.tt.HasText("计划日：未设置") || !h.tt.HasText("可写「今天」「明天」「周三」等日期词") {
+		t.Fatalf("empty capture hint = %q, want the date-word hint", h.tt.Texts())
+	}
+	h.tt.Type("明天 买牛奶")
+	if !h.tt.HasText("计划日：2026-12-30") {
+		t.Errorf("recognized hint = %q, want 计划日：2026-12-30", h.tt.Texts())
+	}
+	if h.tt.HasText("可写「今天」") {
+		t.Errorf("the date-word hint still shows with a date recognized; texts %q", h.tt.Texts())
+	}
+}

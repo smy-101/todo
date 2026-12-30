@@ -162,22 +162,20 @@ func (a *App) projectItem(project core.Project) {
 			}
 		})
 		if project.Deadline != "" {
-			overdue := a.svc.ProjectDeadlineOverdue(project)
-			item.Children(func() {
-				mui.Text(project.Deadline).Style(
-					s.FontSize(11),
-					s.NoShrink(true),
-					s.Dynamic(func() s.Attr {
-						if overdue {
-							return s.TextColor(s.Palette.Danger)
-						}
-						return s.TextColor(s.Palette.TextMuted)
-					}),
-				)
-			})
-			if overdue {
+			// The date is quiet, a little faded, and reads on the accent of
+			// the chosen item too, as it takes the item's own text color;
+			// once past, it and 逾期 are a Danger chip.
+			if a.svc.ProjectDeadlineOverdue(project) {
 				item.Children(func() {
-					mui.Text("逾期").Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.NoShrink(true))
+					mui.Box().Style(dangerChipStyle, s.Padding(0, space1+2), s.FontSize(fontMicro), s.Gap(space1)).
+						Children(func() {
+							mui.Text(project.Deadline)
+							mui.Text("逾期")
+						})
+				})
+			} else {
+				item.Children(func() {
+					mui.Text(project.Deadline).Style(s.FontSize(fontMicro), s.NoShrink(true), s.Opacity(0.65))
 				})
 			}
 		}
@@ -326,9 +324,7 @@ func (a *App) projectDeadlineField(projectID string) mui.Element {
 	anchor := mui.Button("").
 		Label(func() string { return "项目截止日：" + a.projectTitle(projectID) }).
 		Style(
-			s.Padding(4, 8),
-			s.FontSize(12),
-			s.NoShrink(true),
+			chipStyle,
 			s.Dynamic(func() s.Attr {
 				if project, ok := a.projectByID(projectID); ok && a.svc.ProjectDeadlineOverdue(project) {
 					return s.TextColor(s.Palette.Danger)

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"slices"
+	"strconv"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -111,10 +112,27 @@ var viewKeys = [...]mui.Key{
 	mui.Key1, mui.Key2, mui.Key3, mui.Key4, mui.Key5, mui.Key6,
 }
 
+// fixedViews are the sidebar's fixed Views in order, with their icon and
+// the shortcut that opens them.
+var fixedViews = [...]struct {
+	id, label, shortcut string
+	icon                *mui.SVG
+}{
+	{viewInbox, "收件箱", "Ctrl+1", inboxIcon},
+	{viewToday, "今天", "Ctrl+2", todayIcon},
+	{viewWeek, "本周", "Ctrl+3", weekIcon},
+	{viewMonth, "本月", "Ctrl+4", monthIcon},
+	{viewAnytime, "随时", "Ctrl+5", anytimeIcon},
+	{viewReview, "周回顾", "", reviewIcon},
+	{viewCompleted, "已完成", "Ctrl+6", completedIcon},
+	{viewTrash, "回收站", "", trashIcon},
+}
+
 var viewIDs = [...]string{
 	viewInbox, viewToday, viewWeek, viewMonth, viewAnytime, viewCompleted,
 }
 
+// The styles of the shell, from the tokens in theme.go.
 var (
 	pageStyle = s.Of(
 		s.Width(s.Fill),
@@ -124,36 +142,68 @@ var (
 	listPaneStyle = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(16),
-		s.Gap(10),
+		s.Padding(space4),
+		s.Gap(space3),
 		s.Background(s.Palette.Background),
 	)
 	detailsPaneStyle = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(16),
-		s.Gap(10),
-		s.Background(s.Palette.Surface),
+		s.Padding(space4),
+		s.Gap(space2),
+		s.Background(colorLayer),
 	)
-	headerRowStyle    = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12))
-	headingStyle      = s.Of(s.FontSize(18), s.FontWeight(s.Bold))
-	detailsTitleStyle = s.Of(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-	mutedStyle        = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-	listStyle         = s.Of(s.Grow(1), s.Height(0), s.MinHeight(120))
-	rowStyle          = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(6, 8), s.Radius(6))
-	taskRowStyle      = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6))
-	detailDatesStyle  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))
-	emptyStyle        = s.Of(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Padding(12))
-	draftRowStyle     = s.Of(
+	// detailsBodyStyle scrolls the details when they are taller than the
+	// panel.
+	detailsBodyStyle = s.Of(
+		s.Width(s.Fill),
+		s.Grow(1),
+		s.MinHeight(0),
+		s.Overflow(s.Scroll),
+		s.Gap(space2),
+	)
+	detailsTitleStyle     = s.Of(s.FontSize(fontSubtitle), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+	detailsTaskTitleStyle = s.Of(s.FontSize(fontSubtitle), s.FontWeight(s.Semibold), s.NoWrap(true))
+	headerRowStyle        = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space3))
+	headingStyle          = s.Of(s.FontSize(fontTitle), s.FontWeight(s.Bold), s.NoWrap(true))
+	summaryStyle          = s.Of(s.FontSize(fontSmall), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+	summaryDangerStyle    = s.Of(s.FontSize(fontSmall), s.TextColor(s.Palette.Danger), s.NoWrap(true))
+	mutedStyle            = s.Of(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted))
+	fieldRowStyle         = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Width(s.Fill))
+	fieldLabelStyle       = s.Of(s.FontSize(fontSmall), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+	emptyStyle            = s.Of(s.FontSize(fontSmall), s.TextColor(s.Palette.TextMuted), s.Padding(space3))
+	listStyle             = s.Of(s.Grow(1), s.Height(0), s.MinHeight(120))
+	rowStyle              = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Padding(space1, space2), s.Radius(radiusRow))
+	// taskRowStyle fills the row, so that its chips and actions line up at
+	// the row's end, away from where a click on the row's middle lands.
+	taskRowStyle  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Width(s.Fill))
+	draftRowStyle = s.Of(
 		s.Direction(s.Horizontal),
 		s.Align(s.Center),
-		s.Gap(8),
-		s.Padding(6, 8),
+		s.Gap(space2),
+		s.Padding(space1, space2),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
-		s.Radius(6),
+		s.Radius(radiusRow),
+	)
+	// iconButtonStyle is a square button holding one icon or one sign, such
+	// as the page header's search and more buttons.
+	iconButtonStyle = s.Of(
+		quietButtonStyle,
+		s.Width(sizeIconButton),
+		s.Height(sizeIconButton),
+		s.Padding(0),
+	)
+	countBadgeStyle  = s.Of(s.FontWeight(s.Medium))
+	dangerBadgeStyle = s.Of(
+		dangerChipStyle,
+		s.Padding(0, space1+2),
+		s.FontSize(fontMicro),
 	)
 )
+
+// sizeIconButton is the side of an icon button.
+const sizeIconButton float32 = 32
 
 // App is the window's model: UI state in signals and every write going
 // through core. It holds no business rules of its own.
@@ -185,6 +235,9 @@ type App struct {
 	repeatDayOfMonth *mui.Signal[string]
 	repeatWeekdays   [7]*mui.Signal[bool]
 	list             *mui.ListElement[taskRowItem, string]
+	// counts are the unfinished Tasks of the sidebar's fixed Views, for
+	// their badges; see refreshCounts.
+	counts *mui.Signal[viewCounts]
 
 	sidebarWidth *mui.Signal[float32]
 	detailsWidth *mui.Signal[float32]
@@ -251,6 +304,18 @@ type App struct {
 
 	selectedGoal        *mui.Signal[string]
 	selectedProjectGoal *mui.Signal[string]
+
+	// purgePrompt asks to confirm purging purgeTarget from the Trash.
+	purgePrompt *mui.Signal[bool]
+	purgeTarget purgeRequest
+}
+
+// purgeRequest names what the Trash is asked to purge: a Task, a Project
+// or a Goal and its title.
+type purgeRequest struct {
+	kind  string // "task", "project" or "goal"
+	id    string
+	title string
 }
 
 // NewApp builds the app over a core service and loads the Inbox and Projects.
@@ -342,6 +407,8 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 		repeatKind:            mui.NewSignal(repeatNone),
 		repeatInterval:        mui.NewSignal(""),
 		repeatDayOfMonth:      mui.NewSignal(""),
+		list:                  nil,
+		counts:                mui.NewSignalFunc(viewCounts{}, func(a, b viewCounts) bool { return a == b }),
 		sidebarWidth:          mui.NewSignal[float32](200),
 		detailsWidth:          mui.NewSignal[float32](300),
 		collapsed:             mui.NewSignalFunc([]string{}, slices.Equal),
@@ -354,18 +421,23 @@ func NewApp(svc Service, hosts ...AttachmentHost) (*App, error) {
 		completePrompt:        mui.NewSignal(false),
 		completePromptProject: mui.NewSignal(""),
 		completePromptTitle:   mui.NewSignal(""),
+		purgePrompt:           mui.NewSignal(false),
 	}
 	for i := range a.repeatWeekdays {
 		a.repeatWeekdays[i] = mui.NewSignal(false)
 	}
+	// The sidebar counts the Inbox already loaded, and reads the other Views.
+	a.refreshCounts(viewInbox, tasks, nil)
 	return a, nil
 }
 
-// View is the window's view: the three-pane shell.
+// View is the window's view: the three-pane shell, in the app's light and
+// dark themes, which follow the desktop's appearance.
 func (a *App) View() {
 	// Kept for what starts outside the window's handlers, as the menu bar's
 	// 备份…, and needs to post its result back to them.
 	a.ctx = mui.Current()
+	useAppTheme(a.ctx)
 	rows := mui.NewMemoFunc(a.visibleRows, rowItemsEqual)
 	a.installShortcuts()
 	mui.Watch(a.selected.Get, a.onSelectedChange)
@@ -394,6 +466,7 @@ func (a *App) View() {
 		a.goalFormDialog()
 		a.settingsDialog()
 		a.shortcutsDialog()
+		a.purgeConfirmDialog()
 	})
 }
 
@@ -410,6 +483,10 @@ func (a *App) installShortcuts() {
 	mui.Shortcut(mui.Cmd, mui.KeyV, a.pasteImage)
 	mui.Shortcut(mui.Cmd, mui.KeyRight, func() { a.rescheduleSelected(1) })
 	mui.Shortcut(mui.Cmd, mui.KeyLeft, func() { a.rescheduleSelected(-1) })
+	// Alt+Up and Alt+Down move the chosen Task among its siblings without
+	// dragging, as the row's menu does.
+	mui.Shortcut(mui.Alt, mui.KeyUp, func() { a.nudgeSelected(-1) })
+	mui.Shortcut(mui.Alt, mui.KeyDown, func() { a.nudgeSelected(1) })
 	for i, id := range viewIDs {
 		key := viewKeys[i]
 		mui.Shortcut(mui.Cmd, key, func() { a.selectView(id) })
@@ -431,14 +508,9 @@ func (a *App) selectView(id string) {
 func (a *App) sidebarPane() {
 	mui.Sidebar(a.view, func() {
 		mui.SidebarSection("视图", nil, func() {
-			mui.SidebarItem(viewInbox, nil, "收件箱")
-			mui.SidebarItem(viewToday, nil, "今天")
-			mui.SidebarItem(viewWeek, nil, "本周")
-			mui.SidebarItem(viewMonth, nil, "本月")
-			mui.SidebarItem(viewAnytime, nil, "随时")
-			mui.SidebarItem(viewReview, nil, "周回顾")
-			mui.SidebarItem(viewCompleted, nil, "已完成")
-			mui.SidebarItem(viewTrash, nil, "回收站")
+			for _, v := range fixedViews {
+				a.viewItem(v.id, v.icon, v.label, v.shortcut)
+			}
 		})
 		mui.SidebarSectionWith("目标", nil, mui.SidebarSectionOptions{
 			Action: &mui.SidebarAction{
@@ -452,54 +524,132 @@ func (a *App) sidebarPane() {
 				OnClick: a.startCreatingProject,
 			},
 		}, a.projectSection)
-	}).Label("侧栏").Style(s.Width(s.Fill), s.Height(s.Fill))
+	}).Label("侧栏").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(colorLayer))
+}
+
+// viewItem is one fixed View of the sidebar: its icon, its name, a tooltip
+// naming its shortcut, and the count of its unfinished Tasks when it has
+// any (Today also its Overdue count).
+func (a *App) viewItem(id string, icon *mui.SVG, label, shortcut string) {
+	item := mui.SidebarItem(id, icon, label)
+	if shortcut != "" {
+		item.Tooltip(label + " · " + shortcut)
+	}
+	item.Children(func() {
+		switch id {
+		case viewInbox:
+			a.countBadge(func(c viewCounts) int { return c.Inbox })
+		case viewToday:
+			a.countBadge(func(c viewCounts) int { return c.Today })
+			mui.Show(func() bool { return a.counts.Get().TodayOverdue > 0 }, func() {
+				mui.Badge(func() string { return strconv.Itoa(a.counts.Get().TodayOverdue) + " 逾期" }).
+					Label("逾期的任务").
+					Style(dangerBadgeStyle)
+			})
+		case viewWeek:
+			a.countBadge(func(c viewCounts) int { return c.Week })
+		case viewMonth:
+			a.countBadge(func(c viewCounts) int { return c.Month })
+		case viewAnytime:
+			a.countBadge(func(c viewCounts) int { return c.Anytime })
+		}
+	})
+}
+
+// countBadge shows n while it is above zero.
+func (a *App) countBadge(n func(viewCounts) int) {
+	mui.Show(func() bool { return n(a.counts.Get()) > 0 }, func() {
+		mui.Badge(func() string { return strconv.Itoa(n(a.counts.Get())) }).Style(countBadgeStyle)
+	})
+}
+
+// viewCounts are the unfinished Tasks of the sidebar's fixed Views, as
+// core lists them; zero for a View whose count could not be read is kept
+// at its last value rather than shown wrong (refreshCounts).
+type viewCounts struct {
+	Inbox, Today, TodayOverdue, Week, Month, Anytime int
+}
+
+// refreshCounts reads the counts of the sidebar's fixed Views from core.
+// loaded names the View whose Tasks or sections tasks hold, so that View
+// is counted from what is loaded rather than read again; a View core
+// cannot list keeps its last count, as a wrong number is worse than a
+// stale one.
+func (a *App) refreshCounts(loaded string, tasks []core.Task, sections []core.TaskSection) {
+	ctx := context.Background()
+	c := a.counts.Peek()
+	if loaded == viewInbox {
+		c.Inbox = countUnfinished(tasks)
+	} else if inbox, err := a.svc.InboxWithCompleted(ctx); err == nil {
+		c.Inbox = countUnfinished(inbox)
+	} else {
+		log.Printf("ui: count inbox: %v", err)
+	}
+	if loaded == viewToday {
+		c.Today, c.TodayOverdue = countOverdue(tasks, a.svc.TaskOverdue)
+	} else if today, err := a.svc.Today(ctx); err == nil {
+		c.Today, c.TodayOverdue = countOverdue(today, a.svc.TaskOverdue)
+	} else {
+		log.Printf("ui: count today: %v", err)
+	}
+	if loaded == viewWeek {
+		c.Week = countSections(sections)
+	} else if week, err := a.svc.ThisWeek(ctx); err == nil {
+		c.Week = countSections(week)
+	} else {
+		log.Printf("ui: count this week: %v", err)
+	}
+	if loaded == viewMonth {
+		c.Month = countSections(sections)
+	} else if month, err := a.svc.ThisMonth(ctx); err == nil {
+		c.Month = countSections(month)
+	} else {
+		log.Printf("ui: count this month: %v", err)
+	}
+	if loaded == viewAnytime {
+		c.Anytime = countUnfinished(tasks)
+	} else if anytime, err := a.svc.Anytime(ctx); err == nil {
+		c.Anytime = countUnfinished(anytime)
+	} else {
+		log.Printf("ui: count anytime: %v", err)
+	}
+	a.counts.Set(c)
+}
+
+func countUnfinished(tasks []core.Task) int {
+	n := 0
+	for _, task := range tasks {
+		if task.CompletedAt == nil {
+			n++
+		}
+	}
+	return n
+}
+
+func countOverdue(tasks []core.Task, overdue func(core.Task) bool) (total, overdueCount int) {
+	for _, task := range tasks {
+		if task.CompletedAt != nil {
+			continue
+		}
+		total++
+		if overdue(task) {
+			overdueCount++
+		}
+	}
+	return total, overdueCount
+}
+
+func countSections(sections []core.TaskSection) int {
+	n := 0
+	for _, section := range sections {
+		n += countUnfinished(section.Tasks)
+	}
+	return n
 }
 
 func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 	mui.Column().Style(listPaneStyle).Children(func() {
-		mui.Row().Style(headerRowStyle).Children(func() {
-			mui.Text(func() string { return a.viewHeading() }).Style(headingStyle)
-			a.searchBox()
-			mui.Show(func() bool { return a.view.Get() == viewToday }, func() {
-				mui.Button("把逾期的改到今天").OnClick(a.rescheduleOverdueToToday)
-			})
-			mui.Show(func() bool {
-				view := a.view.Get()
-				if view == viewReview {
-					return a.reviewHasOverdue()
-				}
-				return (view == viewWeek || view == viewMonth) && a.hasOverdue()
-			}, func() {
-				mui.Button(func() string { return a.rolloverAllLabel() }).OnClick(a.rolloverOverdue)
-			})
-			mui.Show(func() bool {
-				view := a.view.Get()
-				return view == viewWeek || view == viewMonth || view == viewCompleted
-			}, func() {
-				a.weekStartSelect()
-			})
-			mui.Show(func() bool { return a.view.Get() == viewTrash }, func() {
-				mui.Button("全部恢复").OnClick(a.restoreAllFromTrash)
-			})
-			currentProject := mui.NewMemoFunc(func() []string {
-				if id, ok := projectIDFromView(a.view.Get()); ok {
-					return []string{id}
-				}
-				return nil
-			}, slices.Equal)
-			mui.For(currentProject, func(id string) string { return id }, func(id string) {
-				a.projectDeadlineField(id)
-				a.projectGoalSelect(id)
-			})
-			mui.Spacer()
-			mui.Checkbox(a.showCompleted, "显示已完成")
-			mui.Button(func() string {
-				if a.detailsOpen.Get() {
-					return "隐藏详情"
-				}
-				return "显示详情"
-			}).OnClick(func() { a.detailsOpen.Set(!a.detailsOpen.Peek()) })
-		})
+		a.pageHeader()
 		mui.Show(func() bool { return a.view.Get() == viewReview }, func() {
 			a.reviewPane()
 		}, func() {
@@ -529,6 +679,7 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 						}
 					}).
 					Reorder(a.reorderRows).
+					SelectionColor(colorAccentSoft).
 					Label("任务列表").
 					Style(listStyle)
 				list.Children(func() {
@@ -560,6 +711,186 @@ func (a *App) listPane(rows *mui.Memo[[]taskRowItem]) {
 	})
 }
 
+// pageHeader is the head of the list pane: the View's title and a count
+// summary at its start, the search, the details toggle and the more menu
+// at its end; under it, for a Project, the Project's Deadline and Goal.
+func (a *App) pageHeader() {
+	mui.Row().Style(headerRowStyle).Children(func() {
+		mui.Text(func() string { return a.viewHeading() }).Style(headingStyle)
+		a.viewSummary()
+		mui.Spacer()
+		mui.Button("").Label("搜索当前列表").Tooltip("搜索当前列表 · Ctrl+F").
+			OnClick(a.openSearch).
+			Style(iconButtonStyle).
+			Children(func() { mui.Icon(searchIcon).Style(s.Width(16), s.Height(16)) })
+		a.searchBox()
+		mui.Button(func() string {
+			if a.detailsOpen.Get() {
+				return "隐藏详情"
+			}
+			return "显示详情"
+		}).OnClick(func() { a.detailsOpen.Set(!a.detailsOpen.Peek()) }).Style(quietButtonStyle)
+		a.moreMenu()
+	})
+	currentProject := mui.NewMemoFunc(func() []string {
+		if id, ok := projectIDFromView(a.view.Get()); ok {
+			return []string{id}
+		}
+		return nil
+	}, slices.Equal)
+	mui.For(currentProject, func(id string) string { return id }, func(id string) {
+		mui.Row().Style(fieldRowStyle).Children(func() {
+			a.projectDeadlineField(id)
+			mui.Text("所属目标").Style(fieldLabelStyle)
+			a.projectGoalSelect(id)
+		})
+	})
+}
+
+// viewSummary is the sentence after the heading: how many Tasks the View
+// shows and, where any is Overdue, how many, in the Danger color. The
+// counts are a memo: the heading's row reads them as they change.
+func (a *App) viewSummary() {
+	parts := mui.NewMemoFunc(a.summaryParts, summaryPartsEqual)
+	mui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space1)).Children(func() {
+		mui.For(parts, func(part summaryPart) string { return part.key }, func(part summaryPart) {
+			style := summaryStyle
+			if part.danger {
+				style = summaryDangerStyle
+			}
+			mui.Text(part.text).Style(style)
+		})
+	})
+}
+
+// summaryPart is one count of the heading's summary; a separator is the
+// dot between two counts.
+type summaryPart struct {
+	key    string
+	text   string
+	danger bool
+}
+
+func summaryPartsEqual(a, b []summaryPart) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// summaryParts counts the Tasks of the current View from what it loaded:
+// its unfinished Tasks, its Overdue ones, and for the Weekly Review and
+// the Trash what each holds; the counts are separated by dots.
+func (a *App) summaryParts() []summaryPart {
+	view := a.view.Get()
+	var parts []summaryPart
+	countTasks := func(tasks []core.Task) {
+		total, overdue := 0, 0
+		for _, task := range tasks {
+			if task.CompletedAt != nil {
+				continue
+			}
+			total++
+			if a.svc.TaskOverdue(task) {
+				overdue++
+			}
+		}
+		if total > 0 {
+			parts = append(parts, summaryPart{text: fmt.Sprintf("%d 项", total)})
+		}
+		if overdue > 0 {
+			parts = append(parts, summaryPart{text: fmt.Sprintf("%d 逾期", overdue), danger: true})
+		}
+	}
+	switch view {
+	case viewReview:
+		review := a.review.Get()
+		if completed := len(flattenSections(review.Completed)); completed > 0 {
+			parts = append(parts, summaryPart{text: fmt.Sprintf("完成 %d", completed)})
+		}
+		if n := len(review.Overdue); n > 0 {
+			parts = append(parts, summaryPart{text: fmt.Sprintf("逾期 %d", n), danger: true})
+		}
+		if n := countUnfinished(flattenSections(review.NextWeek)); n > 0 {
+			parts = append(parts, summaryPart{text: fmt.Sprintf("下周 %d", n)})
+		}
+	case viewTrash:
+		if n := len(a.trashTasks.Get()) + len(a.trashProjects.Get()) + len(a.trashGoals.Get()); n > 0 {
+			parts = append(parts, summaryPart{text: fmt.Sprintf("%d 项", n)})
+		}
+	case viewWeek, viewMonth:
+		countTasks(flattenSections(a.sections.Get()))
+	case viewCompleted:
+		if n := countSections(a.sections.Get()); n > 0 {
+			parts = append(parts, summaryPart{text: fmt.Sprintf("%d 项", n)})
+		}
+	default:
+		countTasks(a.tasks.Get())
+	}
+	withDots := make([]summaryPart, 0, 2*len(parts))
+	for i, part := range parts {
+		if i > 0 {
+			withDots = append(withDots, summaryPart{key: fmt.Sprintf("sep%d", i), text: "·"})
+		}
+		part.key = fmt.Sprintf("part%d", i)
+		withDots = append(withDots, part)
+	}
+	return withDots
+}
+
+// moreMenu is the page header's "…" button: the actions of the current View
+// that are not needed often enough to be buttons, each while it has
+// something to act on.
+func (a *App) moreMenu() {
+	mui.Button("").Label("更多").Tooltip("更多操作").
+		Menu(func(m *mui.Menu) {
+			view := a.view.Peek()
+			switch view {
+			case viewToday:
+				if n := len(a.overdueTasks()); n > 0 {
+					m.Item("把逾期的改到今天").OnClick(a.rescheduleOverdueToToday)
+				}
+			case viewWeek, viewMonth:
+				if a.hasOverdue() {
+					m.Item(a.rolloverAllLabel()).OnClick(a.rolloverOverdue)
+				}
+			case viewReview:
+				if a.reviewHasOverdue() {
+					m.Item(a.rolloverAllLabel()).OnClick(a.rolloverOverdue)
+				}
+			}
+			if view == viewTrash {
+				if len(a.trashTasks.Peek())+len(a.trashProjects.Peek())+len(a.trashGoals.Peek()) > 0 {
+					m.Item("全部恢复").OnClick(a.restoreAllFromTrash)
+				}
+				return
+			}
+			if view != viewReview {
+				m.Item("显示已完成").Checked(a.showCompleted.Peek()).OnClick(func() {
+					a.showCompleted.Set(!a.showCompleted.Peek())
+				})
+			}
+		}).
+		Style(iconButtonStyle).
+		Children(func() { mui.Text("…").Style(s.FontSize(fontBody), s.LineHeight(1)) })
+}
+
+// overdueTasks are the current View's unfinished Tasks that are Overdue.
+func (a *App) overdueTasks() []core.Task {
+	var out []core.Task
+	for _, task := range a.tasks.Peek() {
+		if task.CompletedAt == nil && a.svc.TaskOverdue(task) {
+			out = append(out, task)
+		}
+	}
+	return out
+}
+
 func (a *App) detailsPane() {
 	selectedIDs := mui.NewMemoFunc(func() []string {
 		if id := a.selected.Get(); id != "" {
@@ -576,45 +907,73 @@ func (a *App) detailsPane() {
 		}).
 		Children(func() {
 			mui.Text("详情").Style(detailsTitleStyle)
-			mui.Show(func() bool { return a.selected.Get() != "" }, func() {
-				mui.For(selectedIDs, func(id string) string { return id }, func(id string) {
-					mui.Text(func() string {
-						if task, ok := a.taskByID(id); ok {
-							return task.Title
-						}
-						return ""
-					}).Style(s.FontWeight(s.Semibold), s.NoWrap(true))
-					mui.Row().Style(detailDatesStyle).Children(func() {
-						a.dateField(id, datePlanned, "计划日")
-						a.dateField(id, dateDeadline, "截止日")
-					})
-					mui.Row().Style(detailDatesStyle).Children(func() {
-						mui.Text("所属项目").Style(mutedStyle)
-						a.projectSelect()
-					})
-					mui.Row().Style(detailDatesStyle).Children(func() {
-						mui.Text("所属目标").Style(mutedStyle)
-						a.goalSelect()
-					})
-					a.repeatEditor()
-					mui.Text(func() string { return "重复：" + a.repeatDescription(id) }).Style(mutedStyle)
-					subDraft := mui.NewSignal("")
-					mui.TextInput(subDraft).
-						Placeholder("添加子任务…").
-						OnSubmit(func() { a.createSubtask(id, subDraft) }).
-						Label("添加子任务").
-						Style(s.Width(s.Fill))
-					a.attachmentsSection()
+			mui.Column().Style(detailsBodyStyle).Children(func() {
+				mui.Show(func() bool { return a.selected.Get() != "" }, func() {
+					mui.For(selectedIDs, func(id string) string { return id }, a.taskDetails)
+				}, func() {
+					mui.Text("选择一个任务查看和编辑详情").Style(emptyStyle)
 				})
-				mui.Text("备注").Style(mutedStyle)
-				mui.TextArea(a.notes).
-					Label("备注").
-					Placeholder("添加备注…").
-					Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(120))
-			}, func() {
-				mui.Text("选择一个任务编辑备注").Style(mutedStyle)
 			})
 		})
+}
+
+// taskDetails is the details of the selected Task, in groups: its title,
+// dates, belonging, Repeat Rule, Subtasks, Attachments and notes.
+func (a *App) taskDetails(id string) {
+	mui.Text(func() string {
+		if task, ok := a.taskByID(id); ok {
+			return task.Title
+		}
+		return ""
+	}).Style(detailsTaskTitleStyle)
+	a.detailGroup("日期", func() {
+		mui.Row().Style(fieldRowStyle).Children(func() {
+			a.dateField(id, datePlanned, "计划日")
+			a.dateField(id, dateDeadline, "截止日")
+		})
+	})
+	a.detailGroup("归属", func() {
+		mui.Row().Style(fieldRowStyle).Children(func() {
+			mui.Text("所属项目").Style(fieldLabelStyle)
+			a.projectSelect()
+		})
+		mui.Row().Style(fieldRowStyle).Children(func() {
+			mui.Text("所属目标").Style(fieldLabelStyle)
+			a.goalSelect()
+		})
+	})
+	a.detailGroup("重复", func() {
+		a.repeatEditor()
+		// The rule itself is said once, and only while there is one: the
+		// select already says 不重复.
+		mui.Show(func() bool { return a.repeatDescription(id) != repeatNoneDescription }, func() {
+			mui.Text(func() string { return "重复：" + a.repeatDescription(id) }).Style(mutedStyle)
+		})
+	})
+	a.detailGroup("子任务", func() {
+		subDraft := mui.NewSignal("")
+		mui.TextInput(subDraft).
+			Placeholder("添加子任务…").
+			OnSubmit(func() { a.createSubtask(id, subDraft) }).
+			Label("添加子任务").
+			Style(s.Width(s.Fill))
+	})
+	a.detailGroup("附件", func() {
+		a.attachmentsSection()
+	})
+	a.detailGroup("备注", func() {
+		mui.TextArea(a.notes).
+			Label("备注").
+			Placeholder("添加备注…").
+			Style(s.Width(s.Fill), s.MinHeight(120))
+	})
+}
+
+// detailGroup is a titled group of the details panel: a small muted title
+// over its content, set apart from the group before it by room alone.
+func (a *App) detailGroup(title string, content func()) {
+	mui.Text(title).Style(groupTitleStyle, s.Padding(space2, 0, 0, 0))
+	mui.Column().Style(s.Width(s.Fill), s.Gap(space2)).Children(content)
 }
 
 func (a *App) onSelectedChange(id, _ string) {
@@ -724,40 +1083,18 @@ func (a *App) createSubtask(parentID string, draft *mui.Signal[string]) {
 }
 
 func (a *App) completeSelected() {
-	id := a.selected.Peek()
-	if id == "" {
-		return
-	}
-	task, ok := a.taskByID(id)
-	if !ok || task.CompletedAt != nil {
-		return
-	}
-	updated, err := a.svc.CompleteTask(context.Background(), id)
-	if err != nil {
-		log.Printf("ui: complete task: %v", err)
-		return
-	}
-	// Completing a Recurring Task adds its next instance, so reload the view
-	// rather than only replacing the completed row.
-	a.reload()
-	a.askCompleteProject(updated.ID)
+	a.completeTask(a.selected.Peek())
 }
 
 func (a *App) deleteSelected() {
-	id := a.selected.Peek()
-	if id == "" {
-		return
-	}
-	if _, err := a.svc.DeleteTask(context.Background(), id); err != nil {
-		log.Printf("ui: delete task: %v", err)
-		return
-	}
-	a.selected.Set("")
-	a.reload()
+	a.deleteTask(a.selected.Peek())
 }
 
+// reload reads the current View from core again after a write, and the
+// sidebar's counts with it, reusing what the View loaded where it can.
 func (a *App) reload() {
 	a.loadView(a.view.Peek())
+	a.refreshCounts(a.view.Peek(), a.tasks.Peek(), a.sections.Peek())
 }
 
 // Reload refreshes the main window's current View from core, for a write
@@ -849,21 +1186,10 @@ func (a *App) viewTasks(id string) ([]core.Task, []core.TaskSection, error) {
 
 func (a *App) viewHeading() string {
 	view := a.view.Get()
-	switch view {
-	case viewToday:
-		return "今天"
-	case viewWeek:
-		return "本周"
-	case viewMonth:
-		return "本月"
-	case viewAnytime:
-		return "随时"
-	case viewCompleted:
-		return "已完成"
-	case viewReview:
-		return "周回顾"
-	case viewTrash:
-		return "回收站"
+	for _, v := range fixedViews {
+		if v.id == view {
+			return v.label
+		}
 	}
 	if projectID, ok := projectIDFromView(view); ok {
 		for _, project := range a.projects.Get() {

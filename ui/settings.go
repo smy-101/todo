@@ -81,8 +81,8 @@ func (a *App) loadSettingsInto(settings core.Settings) {
 func (a *App) settingsDialog() {
 	mui.Dialog(a.settingsOpen, func(panel mui.Element) {
 		panel.Style(s.Width(520))
-		mui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
-			mui.Text("设置").Style(s.FontSize(15), s.FontWeight(s.Bold))
+		mui.Column().Style(s.Width(s.Fill), s.Gap(space4)).Children(func() {
+			mui.Text("设置").Style(s.FontSize(fontSubtitle), s.FontWeight(s.Bold))
 			mui.Form(func() {
 				mui.Field("周起始日", func() { a.weekStartSelect() })
 				mui.Field("全局热键", func() {
@@ -101,7 +101,7 @@ func (a *App) settingsDialog() {
 			})
 			mui.Show(func() bool { return a.settingsError.Get() != "" }, func() {
 				mui.Text(func() string { return a.settingsError.Get() }).
-					Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+					Style(s.FontSize(fontCaption), s.TextColor(s.Palette.Danger))
 			})
 			mui.Row().Style(s.Direction(s.Horizontal), s.Justify(s.End)).Children(func() {
 				mui.Button("关闭").OnClick(func() { a.settingsOpen.Set(false) })

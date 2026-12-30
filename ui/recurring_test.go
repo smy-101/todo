@@ -32,8 +32,12 @@ func TestDetailsPanelSetsModifiesAndCancelsRepeatRule(t *testing.T) {
 	if err := h.tt.Click("写周报"); err != nil {
 		t.Fatalf("select task: %v", err)
 	}
-	if !h.tt.HasExactText("重复：不重复") {
-		t.Fatalf("details panel missing the no-repeat description; texts %q", h.tt.Texts())
+	// With no rule the select alone says 不重复; no line repeats it.
+	if info, ok := h.tt.AccessByRole(mui.RolePopUpButton, "重复规则"); !ok || info.Value != "不重复" {
+		t.Fatalf("details panel's repeat select = %+v, want 不重复; texts %q", info, h.tt.Texts())
+	}
+	if h.tt.HasText("重复：") {
+		t.Errorf("no rule, yet a description line shows: texts %q", h.tt.Texts())
 	}
 
 	// Set every day.
@@ -123,8 +127,8 @@ func TestDetailsPanelSetsModifiesAndCancelsRepeatRule(t *testing.T) {
 	if got := h.stored(task.ID); got.RepeatRule != "" || got.SeriesID != "" {
 		t.Fatalf("task after cancelling = rule %q series %q, want both empty", got.RepeatRule, got.SeriesID)
 	}
-	if !h.tt.HasExactText("重复：不重复") {
-		t.Errorf("cancelled description missing; texts %q", h.tt.Texts())
+	if h.tt.HasText("重复：") {
+		t.Errorf("cancelled rule, yet a description line shows: texts %q", h.tt.Texts())
 	}
 
 	// A weekly rule set again survives reopening the app and shows its
@@ -210,11 +214,12 @@ func TestCompletingRecurringTaskInProjectViewShowsNextInstance(t *testing.T) {
 	if next.SeriesID != completed.SeriesID {
 		t.Errorf("next series_id = %q, want shared %q", next.SeriesID, completed.SeriesID)
 	}
-	// The next instance is visible in the project view with its own date.
-	if !h.tt.HasExactText("计划日：2026-12-30") {
+	// The next instance is visible in the project view with its own date
+	// chip, beside the completed instance's.
+	if !h.tt.HasExactText("计划 12-30") {
 		t.Errorf("next instance is not shown in the project list; texts %q", h.tt.Texts())
 	}
-	if !h.tt.HasExactText("计划日：2026-12-29") {
+	if !h.tt.HasExactText("计划 12-29") {
 		t.Errorf("completed instance date is no longer shown; texts %q", h.tt.Texts())
 	}
 	h.noUntracked()
@@ -250,7 +255,7 @@ func TestCompletingRecurringTaskInTodayShowsNextAndRescheduleOnlyTouchesIt(t *te
 	if next.PlannedDate != "2026-12-29" {
 		t.Errorf("next planned_date = %q, want today 2026-12-29", next.PlannedDate)
 	}
-	if !h.tt.HasExactText("写日记") || !h.tt.HasExactText("计划日：2026-12-29") {
+	if !h.tt.HasExactText("写日记") || !h.tt.HasExactText("计划 12-29") {
 		t.Fatalf("next instance is not shown in Today; texts %q", h.tt.Texts())
 	}
 	completed := h.stored(task.ID)

@@ -89,15 +89,14 @@ func (a *App) loadAttachments(taskID string) {
 // paste buttons, the linked-mode choice for new files, and each Attachment
 // with its name, size, mode tag, thumbnail and mode switch.
 func (a *App) attachmentsSection() {
-	mui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+	mui.Column().Style(s.Width(s.Fill), s.Gap(space2)).Children(func() {
 		mui.Row().
-			Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Wrap(true)).
+			Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space1), s.Wrap(true)).
 			Children(func() {
-				mui.Text("附件").Style(mutedStyle)
-				mui.Button("添加附件").OnClick(a.pickAttachments)
-				mui.Button("粘贴图片").OnClick(a.pasteImage)
+				mui.Button("添加附件").Style(quietButtonStyle).OnClick(a.pickAttachments)
+				mui.Button("粘贴图片").Style(quietButtonStyle).OnClick(a.pasteImage)
+				mui.Checkbox(a.linkNewAttachments, "仅链接（不复制文件）")
 			})
-		mui.Checkbox(a.linkNewAttachments, "仅链接（不复制文件）")
 		list := mui.NewMemoFunc(func() []core.Attachment {
 			return a.attachments.Get()
 		}, attachmentsEqual)
@@ -110,14 +109,7 @@ func (a *App) attachmentsSection() {
 
 func (a *App) attachmentRow(attachment core.Attachment) {
 	row := mui.Row().
-		Style(
-			s.Direction(s.Horizontal),
-			s.Align(s.Center),
-			s.Gap(8),
-			s.Padding(4, 6),
-			s.Radius(6),
-			s.Hover(s.Background(s.Palette.SurfaceHover)),
-		).
+		Style(hoverRowStyle).
 		Label("打开附件：" + attachment.OriginalName).
 		OnClick(func() { a.openAttachment(attachment) })
 	row.Children(func() {
@@ -125,12 +117,12 @@ func (a *App) attachmentRow(attachment core.Attachment) {
 			mui.Image(bitmap).
 				Fit(mui.Contain).
 				Label("缩略图："+attachment.OriginalName).
-				Style(s.Width(attachmentThumbnailSide), s.Height(attachmentThumbnailSide), s.NoShrink(true), s.Radius(4))
+				Style(s.Width(attachmentThumbnailSide), s.Height(attachmentThumbnailSide), s.NoShrink(true), s.Radius(radiusChip))
 		}
 		mui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			mui.Text(attachment.OriginalName).Style(s.FontSize(13), s.NoWrap(true))
+			mui.Text(attachment.OriginalName).Style(s.FontSize(fontSmall), s.NoWrap(true))
 			mui.Row().
-				Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Wrap(true)).
+				Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Wrap(true)).
 				Children(func() {
 					mui.Text(formatAttachmentSize(attachment.SizeBytes)).Style(mutedStyle)
 					mui.Text(attachmentModeLabel(attachment.Mode)).Style(mutedStyle)
@@ -142,7 +134,7 @@ func (a *App) attachmentRow(attachment core.Attachment) {
 						mui.Button(label).
 							Label(label+"："+attachment.OriginalName).
 							OnClick(func() { a.switchAttachmentMode(attachment) }).
-							Style(s.Padding(2, 6), s.FontSize(11), s.NoShrink(true))
+							Style(compactButtonStyle, s.FontSize(fontMicro), s.NoShrink(true))
 					}
 				})
 		})

@@ -25,6 +25,8 @@ var shortcutHelpEntries = []shortcutHelpEntry{
 	{Keys: "Ctrl+F", Action: "搜索当前列表"},
 	{Keys: "Ctrl+→", Action: "计划日后移一天"},
 	{Keys: "Ctrl+←", Action: "计划日前移一天"},
+	{Keys: "Alt+↑", Action: "选中任务上移一位（不用拖拽）"},
+	{Keys: "Alt+↓", Action: "选中任务下移一位（不用拖拽）"},
 	{Keys: "Ctrl+V", Action: "粘贴图片为附件"},
 	{Keys: "Ctrl+,", Action: "打开设置"},
 	{Keys: "Ctrl+Alt+B", Action: "备份数据到 zip"},
@@ -53,19 +55,29 @@ func (a *App) editSelected() {
 	}
 }
 
-// shortcutsDialog lists every keyboard shortcut in a modal dialog opened by ?.
+// shortcutsDialog lists every keyboard shortcut in a modal dialog opened by ?:
+// each key in a chip, its action beside it. The list scrolls where the
+// window is too short to show it whole, as at the minimum size, so that
+// its 关闭 stays in reach.
 func (a *App) shortcutsDialog() {
+	c := mui.Current()
 	mui.Dialog(a.shortcutsOpen, func(panel mui.Element) {
-		mui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-			mui.Text("快捷键").Style(s.FontSize(15), s.FontWeight(s.Bold))
-			mui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		mui.Column().Style(s.Width(s.Fill), s.Gap(space3)).Children(func() {
+			mui.Text("快捷键").Style(s.FontSize(fontSubtitle), s.FontWeight(s.Bold))
+			mui.Column().Style(
+				s.Width(s.Fill),
+				s.Gap(space1),
+				s.Overflow(s.Scroll),
+				s.MaxHeight(func() float32 { return max(c.Size().Get().Height-200, 160) }),
+			).Children(func() {
 				for _, entry := range shortcutHelpEntries {
 					mui.Row().
-						Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12)).
+						Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space3)).
 						Children(func() {
-							mui.Text(entry.Keys).
-								Style(s.Width(90), s.FontWeight(s.Semibold), s.NoWrap(true))
-							mui.Text(entry.Action).Style(s.FontSize(13))
+							mui.Box().Style(chipStyle, s.MinWidth(96), s.NoShrink(true)).Children(func() {
+								mui.Text(entry.Keys).Style(s.FontWeight(s.Medium), s.NoWrap(true))
+							})
+							mui.Text(entry.Action).Style(s.FontSize(fontSmall))
 						})
 				}
 			})

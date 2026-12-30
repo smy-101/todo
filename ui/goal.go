@@ -136,17 +136,21 @@ func (a *App) goalItem(goal core.Goal) {
 		}
 	})
 	switch {
+	// The markers take the item's own text color, a little faded, so that
+	// they read on the accent of the chosen item too; 已过期 is a Danger
+	// chip, which carries its own fill.
 	case goal.ArchivedAt != nil:
 		item.Children(func() {
-			mui.Text("已归档").Style(s.FontSize(11), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+			mui.Text("已归档").Style(s.FontSize(fontMicro), s.NoShrink(true), s.Opacity(0.65))
 		})
 	case a.svc.GoalExpired(goal):
 		item.Children(func() {
-			mui.Text("已过期").Style(s.FontSize(11), s.NoShrink(true), s.TextColor(s.Palette.Danger))
+			mui.Box().Style(dangerChipStyle, s.Padding(0, space1+2), s.FontSize(fontMicro)).
+				Children(func() { mui.Text("已过期") })
 		})
 	case a.svc.GoalCheckInDue(goal):
 		item.Children(func() {
-			mui.Text("待 Check-in").Style(s.FontSize(11), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+			mui.Text("待 Check-in").Style(s.FontSize(fontMicro), s.NoShrink(true), s.Opacity(0.65))
 		})
 	}
 }
@@ -155,23 +159,31 @@ func (a *App) goalItem(goal core.Goal) {
 // target value and unit, and Check-in cadence.
 func (a *App) goalFormDialog() {
 	mui.Dialog(a.goalFormOpen, func(panel mui.Element) {
-		mui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		mui.Column().Style(s.Width(s.Fill), s.Gap(space3)).Children(func() {
 			mui.Text(func() string {
 				if a.goalFormID.Get() == "" {
 					return "新建目标"
 				}
 				return "编辑目标"
-			}).Style(s.FontSize(15), s.FontWeight(s.Bold))
+			}).Style(s.FontSize(fontSubtitle), s.FontWeight(s.Bold))
 			mui.TextInput(a.goalFormTitle).
 				Placeholder("目标标题").
 				AutoFocus().
 				Label("目标标题").
 				Style(s.Width(s.Fill))
+			// The month is typed, with an example as its placeholder, a dash
+			// put in as the year is typed, and its format checked as it is.
 			mui.TextInput(a.goalFormMonth).
-				Placeholder("YYYY-MM").
+				Placeholder("如 2027-01").
 				Label("目标年月").
+				OnChange(a.formatGoalMonth).
+				Error(func() string { return goalMonthError(a.goalFormMonth.Get()) }).
 				Style(s.Width(s.Fill))
-			mui.Row().Style(s.Direction(s.Horizontal), s.Gap(8)).Children(func() {
+			mui.Show(func() bool { return goalMonthError(a.goalFormMonth.Get()) != "" }, func() {
+				mui.Text("目标年月格式应为 YYYY-MM，如 2027-01").
+					Style(s.FontSize(fontCaption), s.TextColor(s.Palette.Danger))
+			})
+			mui.Row().Style(s.Direction(s.Horizontal), s.Gap(space2)).Children(func() {
 				mui.TextInput(a.goalFormValue).
 					Placeholder("可选，如 500").
 					Label("目标值").
@@ -181,7 +193,7 @@ func (a *App) goalFormDialog() {
 					Label("单位").
 					Style(s.Width(120))
 			})
-			mui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8)).Children(func() {
+			mui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2)).Children(func() {
 				mui.Text("Check-in 节奏").Style(mutedStyle)
 				mui.SelectNamed(a.goalFormCadence, goalCadenceOptions, goalCadenceName).
 					Label("Check-in 节奏").
@@ -189,9 +201,9 @@ func (a *App) goalFormDialog() {
 			})
 			mui.Show(func() bool { return a.goalFormError.Get() != "" }, func() {
 				mui.Text(func() string { return a.goalFormError.Get() }).
-					Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+					Style(s.FontSize(fontCaption), s.TextColor(s.Palette.Danger))
 			})
-			mui.Row().Style(s.Direction(s.Horizontal), s.Justify(s.End), s.Gap(8)).Children(func() {
+			mui.Row().Style(s.Direction(s.Horizontal), s.Justify(s.End), s.Gap(space2)).Children(func() {
 				mui.Button("取消").OnClick(func() { a.goalFormOpen.Set(false) })
 				mui.PrimaryButton("保存").OnClick(a.submitGoalForm)
 			})
@@ -217,6 +229,50 @@ func currentMonth(today string) string {
 	return today
 }
 
+// goalMonthError says what is wrong with a typed target month, "" while
+// it is empty or still being typed (under seven characters: a hint shows
+// the form instead) and for a YYYY-MM month.
+func goalMonthError(month string) string {
+	month = strings.TrimSpace(month)
+	if len(month) < 7 {
+		return ""
+	}
+	if len(month) != 7 || month[4] != '-' || !isDigits(month[:4]) || !isDigits(month[5:]) {
+		return "目标年月格式应为 YYYY-MM"
+	}
+	mon, _ := strconv.Atoi(month[5:])
+	if month[:4] == "0000" || mon < 1 || mon > 12 {
+		return "目标年月格式应为 YYYY-MM"
+	}
+	return ""
+}
+
+func isDigits(text string) bool {
+	for _, r := range text {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return text != ""
+}
+
+// formatGoalMonth runs as the user types the target month: it puts the
+// dash in after the year when it is left out, so 20271 becomes 2027-1, and
+// clears what an earlier save said about the month, which the new text
+// answers.
+func (a *App) formatGoalMonth() {
+	a.goalFormError.Set("")
+	typed := a.goalFormMonth.Peek()
+	digits := strings.ReplaceAll(typed, "-", "")
+	if len(digits) < 5 {
+		return
+	}
+	formatted := digits[:4] + "-" + digits[4:]
+	if formatted != typed {
+		a.goalFormMonth.Set(formatted)
+	}
+}
+
 func (a *App) startEditingGoal(id string) {
 	goal, ok := a.peekGoalByID(id)
 	if !ok {
@@ -240,6 +296,12 @@ func (a *App) submitGoalForm() {
 	ctx := context.Background()
 	title := a.goalFormTitle.Peek()
 	month := a.goalFormMonth.Peek()
+	// A wrong month is already said under its field as it was typed; the
+	// form says nothing more, and saves nothing.
+	if goalMonthError(month) != "" {
+		a.goalFormError.Set("")
+		return
+	}
 	unit := a.goalFormUnit.Peek()
 	cadence := core.CheckinCadence(a.goalFormCadence.Peek())
 	valueText := strings.TrimSpace(a.goalFormValue.Peek())
@@ -297,7 +359,7 @@ func goalFormErrorText(err error) string {
 	case errors.Is(err, core.ErrEmptyTitle):
 		return "标题不能为空"
 	case errors.Is(err, core.ErrInvalidTargetMonth):
-		return "目标年月格式应为 YYYY-MM"
+		return "目标年月格式应为 YYYY-MM，如 2027-01"
 	case errors.Is(err, core.ErrInvalidTargetValue):
 		return "目标值必须是非零数字"
 	case errors.Is(err, core.ErrInvalidCheckinCadence):
@@ -385,18 +447,10 @@ func (a *App) goalDetail(goalID string) {
 	related := mui.NewMemoFunc(func() []core.Project { return a.goalProjects.Get() }, projectsEqual)
 	logs := mui.NewMemoFunc(func() []core.GoalLog { return a.goalLogs.Get() }, goalLogsEqual)
 	mui.Column().
-		Style(
-			s.Width(s.Fill),
-			s.Gap(8),
-			s.Padding(12),
-			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Border),
-			s.Radius(8),
-			s.Background(s.Palette.Surface),
-		).
+		Style(s.Width(s.Fill), cardStyle).
 		Children(func() {
 			mui.Row().
-				Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Wrap(true)).
+				Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Wrap(true)).
 				Children(func() {
 					mui.Text(func() string {
 						goal, ok := a.goalByID(goalID)
@@ -410,7 +464,7 @@ func (a *App) goalDetail(goalID string) {
 						return ok && a.svc.GoalExpired(goal)
 					}, func() {
 						mui.Text("已过期").Style(
-							s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Danger),
+							s.FontSize(fontCaption), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Danger),
 						)
 					})
 					mui.Show(func() bool {
@@ -418,26 +472,28 @@ func (a *App) goalDetail(goalID string) {
 						return ok && a.svc.GoalCheckInDue(goal)
 					}, func() {
 						mui.Text("待 Check-in").Style(
-							s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted),
+							s.FontSize(fontCaption), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted),
 						)
 					})
 					mui.Show(func() bool {
 						goal, ok := a.goalByID(goalID)
 						return ok && goal.ArchivedAt != nil
 					}, func() {
-						mui.Text("已归档").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+						mui.Text("已归档").Style(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted))
 					})
 					mui.Spacer()
 					mui.Button("编辑目标").
 						Label("编辑目标：" + a.goalTitle(goalID)).
-						OnClick(func() { a.startEditingGoal(goalID) })
+						OnClick(func() { a.startEditingGoal(goalID) }).
+						Style(quietButtonStyle)
 					mui.Show(func() bool {
 						goal, ok := a.goalByID(goalID)
 						return ok && goal.ArchivedAt == nil
 					}, func() {
 						mui.Button("归档目标").
 							Label("归档目标：" + a.goalTitle(goalID)).
-							OnClick(func() { a.archiveGoal(goalID) })
+							OnClick(func() { a.archiveGoal(goalID) }).
+							Style(quietButtonStyle)
 					})
 					mui.Show(func() bool {
 						goal, ok := a.goalByID(goalID)
@@ -445,7 +501,8 @@ func (a *App) goalDetail(goalID string) {
 					}, func() {
 						mui.Button("取消归档目标").
 							Label("取消归档目标：" + a.goalTitle(goalID)).
-							OnClick(func() { a.unarchiveGoal(goalID) })
+							OnClick(func() { a.unarchiveGoal(goalID) }).
+							Style(quietButtonStyle)
 					})
 				})
 
@@ -454,7 +511,7 @@ func (a *App) goalDetail(goalID string) {
 				return ok && goal.TargetValue != nil
 			}, func() {
 				mui.Text(func() string { return a.goalProgressText(goalID) }).
-					Style(s.FontSize(13), s.FontWeight(s.Semibold))
+					Style(s.FontSize(fontSmall), s.FontWeight(s.Semibold))
 				mui.ProgressBar(func() float64 {
 					return clampProgress(a.goalProgress.Get().Fraction)
 				}).
@@ -470,7 +527,7 @@ func (a *App) goalDetail(goalID string) {
 					goal, _ := a.goalByID(goalID)
 					return fmt.Sprintf("累计：%s%s（%d 笔记录，未设目标值）",
 						formatGoalNumber(progress.Sum), goalUnitSuffix(goal.Unit), progress.LogCount)
-				}).Style(s.FontSize(13), s.FontWeight(s.Semibold))
+				}).Style(s.FontSize(fontSmall), s.FontWeight(s.Semibold))
 			})
 
 			mui.Text(func() string { return a.goalChildProgressText() }).Style(mutedStyle)
@@ -487,7 +544,7 @@ func (a *App) goalDetail(goalID string) {
 
 			mui.Show(func() bool { return len(related.Get()) > 0 }, func() {
 				mui.Row().
-					Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Wrap(true)).
+					Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2), s.Wrap(true)).
 					Children(func() {
 						mui.Text("所属项目").Style(mutedStyle)
 						mui.For(related, func(project core.Project) string { return project.ID }, func(project core.Project) {
@@ -496,14 +553,14 @@ func (a *App) goalDetail(goalID string) {
 								label += "（已完成）"
 							}
 							mui.Button(label).
-								Label("打开项目："+project.Title).
+								Label("打开项目：" + project.Title).
 								OnClick(func() { a.view.Set(projectViewID(project.ID)) }).
-								Style(s.Padding(2, 6), s.FontSize(12))
+								Style(chipStyle)
 						})
 					})
 			})
 
-			mui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
+			mui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2)).Children(func() {
 				mui.Text("记一笔").Style(mutedStyle)
 				mui.TextInput(a.goalLogDraft).
 					Placeholder("记一笔，如 +5 或 跑了 5 km").
@@ -516,10 +573,10 @@ func (a *App) goalDetail(goalID string) {
 			})
 			mui.Show(func() bool { return a.goalLogError.Get() != "" }, func() {
 				mui.Text(func() string { return a.goalLogError.Get() }).
-					Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+					Style(s.FontSize(fontCaption), s.TextColor(s.Palette.Danger))
 			})
 
-			mui.Text("记录历史").Style(mutedStyle)
+			mui.Text("记录历史").Style(groupTitleStyle, s.Padding(space2, 0, 0, 0))
 			mui.Show(func() bool { return len(logs.Get()) == 0 }, func() {
 				mui.Text("暂无记录").Style(mutedStyle)
 			})
@@ -615,18 +672,15 @@ func goalLogDisplay(goal core.Goal, log core.GoalLog) string {
 
 func (a *App) goalLogRow(goalID string, log core.GoalLog) {
 	mui.Row().
-		Style(
-			s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
-			s.Padding(4, 6), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover)),
-		).
+		Style(hoverRowStyle).
 		Children(func() {
 			mui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 				mui.Text(func() string {
 					goal, _ := a.goalByID(goalID)
 					return goalLogDisplay(goal, log)
-				}).Style(s.FontSize(13), s.NoWrap(true))
+				}).Style(s.FontSize(fontSmall), s.NoWrap(true))
 				mui.Text(log.LoggedAt.Local().Format("2006-01-02 15:04")).
-					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+					Style(s.FontSize(fontMicro), s.TextColor(s.Palette.TextMuted))
 			})
 			mui.Button("删除记录").
 				Label(func() string {
@@ -634,7 +688,7 @@ func (a *App) goalLogRow(goalID string, log core.GoalLog) {
 					return "删除记录：" + goalLogDisplay(goal, log)
 				}).
 				OnClick(func() { a.deleteGoalLog(goalID, log.ID) }).
-				Style(s.Padding(2, 6), s.FontSize(11), s.NoShrink(true))
+				Style(compactButtonStyle, s.FontSize(fontMicro), s.NoShrink(true))
 		})
 }
 

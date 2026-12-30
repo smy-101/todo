@@ -517,6 +517,8 @@ func TestGoalChildrenProgressWithProjectAndTaskAssignment(t *testing.T) {
 	if stored := h.stored(task.ID); stored.ParentType != "" || stored.ParentID != "" {
 		t.Errorf("task parent after unassign = %s/%s, want root", stored.ParentType, stored.ParentID)
 	}
+	// The completion toast still names the Task until it goes.
+	h.toastGone()
 	if h.tt.HasText("读第一本") {
 		t.Errorf("moved-out task still shown in goal view; texts %q", h.tt.Texts())
 	}

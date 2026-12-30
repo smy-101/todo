@@ -25,53 +25,38 @@ var (
 		s.Grow(1),
 		s.MinHeight(0),
 		s.Overflow(s.Scroll),
-		s.Gap(10),
+		s.Gap(space2),
 	)
+	// reviewBlockStyle is a block's title: the subtitle size, semibold.
 	reviewBlockStyle = s.Of(
-		s.FontSize(14),
+		s.FontSize(fontSubtitle),
 		s.FontWeight(s.Semibold),
-		s.Padding(4, 0),
+		s.Padding(0),
+		s.NoWrap(true),
 	)
 	reviewDayStyle = s.Of(
-		s.FontSize(12),
+		s.FontSize(fontCaption),
 		s.FontWeight(s.Semibold),
 		s.TextColor(s.Palette.TextMuted),
-		s.Padding(2, 0),
+		s.Padding(0),
 	)
-	reviewTaskStyle = s.Of(
-		s.Direction(s.Horizontal),
-		s.Align(s.Center),
-		s.Gap(8),
-		s.Padding(4, 8),
-		s.Radius(6),
-	)
-	reviewDayBlockStyle = s.Of(
-		s.Width(s.Fill),
-		s.Gap(4),
-		s.Padding(6, 8),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border),
-		s.Radius(6),
-	)
-	reviewCheckInStyle = s.Of(
-		s.Direction(s.Horizontal),
-		s.Align(s.Center),
-		s.Gap(8),
-		s.Padding(6, 8),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border),
-		s.Radius(6),
-	)
+	reviewTaskStyle = hoverRowStyle
+	// reviewDayBlockStyle is a day of next week, a drop target: a card
+	// with a hairline, kept short so that the seven fit under the page's
+	// other blocks.
+	reviewDayBlockStyle   = s.Of(cardStyle, s.Gap(space1), s.Padding(space1+2, space2))
+	reviewCheckInStyle    = s.Of(cardStyle, s.Direction(s.Horizontal), s.Align(s.Center), s.Padding(space2))
 	reviewDragHandleStyle = s.Of(
 		s.Width(14),
 		s.Height(18),
 		s.NoShrink(true),
 		s.Align(s.Center),
 		s.Justify(s.Center),
-		s.Radius(3),
+		s.Radius(radiusChip),
 		s.Cursor(s.CursorMove),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
 	)
+	reviewHintStyle = s.Of(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted))
 )
 
 // reviewHasOverdue reports whether the Weekly Review page currently has
@@ -122,36 +107,72 @@ func (a *App) reviewPane() {
 	plannable := mui.NewMemoFunc(func() []core.Task { return a.review.Get().Plannable }, tasksEqual)
 	dueCheckIns := mui.NewMemoFunc(func() []core.Goal { return a.review.Get().DueCheckIns }, goalsEqual)
 	mui.Column().Style(reviewPaneStyle).Children(func() {
-		mui.Text("本周完成").Style(reviewBlockStyle)
-		mui.Show(func() bool { return len(completed.Get()) == 0 }, func() {
-			mui.Text("本周还没有完成的任务").Style(emptyStyle)
-		})
-		mui.For(completed, func(section core.TaskSection) string { return "completed:" + section.Start }, func(section core.TaskSection) {
-			mui.Text(daySectionLabel(section.Start)).Style(reviewDayStyle)
-			mui.For(section.Tasks, func(task core.Task) string { return task.ID }, a.reviewCompletedRow)
+		a.reviewBlock("本周完成", nil, func() {
+			mui.Show(func() bool { return len(completed.Get()) == 0 }, func() {
+				mui.Text("本周还没有完成的任务").Style(emptyStyle)
+			})
+			mui.Column().Style(s.Width(s.Fill), s.Gap(space1)).Children(func() {
+				mui.For(completed, func(section core.TaskSection) string { return "completed:" + section.Start }, func(section core.TaskSection) {
+					mui.Text(daySectionLabel(section.Start)).Style(reviewDayStyle)
+					mui.For(section.Tasks, func(task core.Task) string { return task.ID }, a.reviewCompletedRow)
+				})
+			})
 		})
 
-		mui.Text("逾期待 Rollover").Style(reviewBlockStyle)
-		mui.Show(func() bool { return len(overdue.Get()) == 0 }, func() {
-			mui.Text("没有逾期的任务").Style(emptyStyle)
+		a.reviewBlock("逾期待 Rollover", func() {
+			mui.Show(a.reviewHasOverdue, func() {
+				mui.Button(a.rolloverAllLabel).Style(quietButtonStyle).
+					OnClick(a.rolloverOverdue)
+			})
+		}, func() {
+			mui.Show(func() bool { return len(overdue.Get()) == 0 }, func() {
+				mui.Text("没有逾期的任务").Style(emptyStyle)
+			})
+			mui.Column().Style(s.Width(s.Fill), s.Gap(space1)).Children(func() {
+				mui.For(overdue, func(task core.Task) string { return task.ID }, a.reviewOverdueRow)
+			})
 		})
-		mui.For(overdue, func(task core.Task) string { return task.ID }, a.reviewOverdueRow)
 
-		mui.Text("下周计划").Style(reviewBlockStyle)
-		mui.For(nextWeek, func(section core.TaskSection) string { return "next:" + section.Start }, func(section core.TaskSection) {
-			a.reviewNextWeekDay(section)
+		a.reviewBlock("下周计划", nil, func() {
+			mui.Column().Style(s.Width(s.Fill), s.Gap(space2)).Children(func() {
+				mui.For(nextWeek, func(section core.TaskSection) string { return "next:" + section.Start }, func(section core.TaskSection) {
+					a.reviewNextWeekDay(section)
+				})
+			})
 		})
 
 		mui.Show(func() bool { return len(dueCheckIns.Get()) > 0 }, func() {
-			mui.Text("到期 Check-in").Style(reviewBlockStyle)
-			mui.For(dueCheckIns, func(goal core.Goal) string { return goal.ID }, a.reviewCheckInRow)
+			a.reviewBlock("到期 Check-in", nil, func() {
+				mui.Column().Style(s.Width(s.Fill), s.Gap(space2)).Children(func() {
+					mui.For(dueCheckIns, func(goal core.Goal) string { return goal.ID }, a.reviewCheckInRow)
+				})
+			})
 		})
 
-		mui.Text("可排入下周的任务").Style(reviewBlockStyle)
-		mui.Show(func() bool { return len(plannable.Get()) == 0 }, func() {
-			mui.Text("没有其他可排入下周的任务").Style(emptyStyle)
+		a.reviewBlock("可排入下周的任务", nil, func() {
+			mui.Show(func() bool { return len(plannable.Get()) == 0 }, func() {
+				mui.Text("没有其他可排入下周的任务").Style(emptyStyle)
+			})
+			mui.Column().Style(s.Width(s.Fill), s.Gap(space1)).Children(func() {
+				mui.For(plannable, func(task core.Task) string { return task.ID }, a.reviewPlannableRow)
+			})
 		})
-		mui.For(plannable, func(task core.Task) string { return task.ID }, a.reviewPlannableRow)
+	})
+}
+
+// reviewBlock is one block of the Weekly Review under its title, with what
+// trailing makes at the title's end, such as the Overdue block's
+// one-click Rollover.
+func (a *App) reviewBlock(title string, trailing func(), content func()) {
+	mui.Column().Style(s.Width(s.Fill), s.Gap(space1)).Children(func() {
+		mui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(space2)).Children(func() {
+			mui.Text(title).Style(reviewBlockStyle)
+			mui.Spacer()
+			if trailing != nil {
+				trailing()
+			}
+		})
+		content()
 	})
 }
 
@@ -159,41 +180,44 @@ func (a *App) reviewCompletedRow(task core.Task) {
 	mui.Row().Style(reviewTaskStyle).Children(func() {
 		mui.Box().Style(s.Width(14), s.NoShrink(true))
 		mui.Text(task.Title).Style(
-			s.FontSize(13),
+			s.FontSize(fontSmall),
 			s.Strikethrough(true),
 			s.TextColor(s.Palette.TextMuted),
 		)
 	})
 }
 
+// reviewOverdueRow is an Overdue Task of the Weekly Review: its title with
+// a 逾期 badge beside it, its Rollover count, and a 顺延 that shows as the
+// row is hovered; its menu offers the same.
 func (a *App) reviewOverdueRow(task core.Task) {
-	mui.Row().Style(reviewTaskStyle).Children(func() {
-		a.reviewDragHandle(task)
-		mui.Text(task.Title).Style(
-			s.FontSize(13),
-			s.Grow(1),
-			s.MinWidth(0),
-			s.TextColor(s.Palette.Danger),
-		)
-		mui.Text("逾期").Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.NoShrink(true))
-		mui.Button("顺延").
-			Label("顺延："+task.Title).
-			OnClick(func() { a.rolloverTask(task.ID) }).
-			Style(s.Padding(2, 6), s.FontSize(12), s.NoShrink(true))
-		if task.RolloverCount > 0 {
-			mui.Text(fmt.Sprintf("已顺延 %d 次", task.RolloverCount)).
-				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-		}
-	})
+	hovered := mui.NewSignal(false)
+	mui.Row().Style(reviewTaskStyle, s.Width(s.Fill)).
+		ContextMenu(func(m *mui.Menu) {
+			m.Item(a.rolloverTaskLabel()).OnClick(func() { a.rolloverTask(task.ID) })
+			m.Submenu("计划日", func(m *mui.Menu) { a.dateShortcuts(m, task.ID, datePlanned) })
+		}).
+		OnHover(func(in bool) { hovered.Set(in) }).
+		Children(func() {
+			a.reviewDragHandle(task)
+			mui.Text(task.Title).Style(s.FontSize(fontSmall), s.NoWrap(true))
+			a.overdueBadge(task)
+			if task.RolloverCount > 0 {
+				mui.Text(fmt.Sprintf("已顺延 %d 次", task.RolloverCount)).
+					Style(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			}
+			mui.Spacer()
+			a.rowAction("顺延", "顺延："+task.Title, hovered.Get, func() { a.rolloverTask(task.ID) })
+		})
 }
 
 func (a *App) reviewPlannedRow(task core.Task) {
 	mui.Row().Style(reviewTaskStyle).Children(func() {
 		a.reviewDragHandle(task)
-		mui.Text(task.Title).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
+		mui.Text(task.Title).Style(s.FontSize(fontSmall), s.Grow(1), s.MinWidth(0))
 		if task.RolloverCount > 0 {
 			mui.Text(fmt.Sprintf("已顺延 %d 次", task.RolloverCount)).
-				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				Style(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		}
 	})
 }
@@ -201,15 +225,16 @@ func (a *App) reviewPlannedRow(task core.Task) {
 func (a *App) reviewPlannableRow(task core.Task) {
 	mui.Row().Style(reviewTaskStyle).Children(func() {
 		a.reviewDragHandle(task)
-		mui.Text(task.Title).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
+		mui.Text(task.Title).Style(s.FontSize(fontSmall), s.Grow(1), s.MinWidth(0))
 		if task.PlannedDate == "" {
-			mui.Text("无日期").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			mui.Text("无日期").Style(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		} else {
-			mui.Text("计划日："+task.PlannedDate).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			mui.Text(func() string { return dateChipText(datePlanned, task.PlannedDate, a.svc.TodayDate()) }).
+				Style(chipStyle, s.TextColor(s.Palette.TextMuted))
 		}
 		if task.RolloverCount > 0 {
 			mui.Text(fmt.Sprintf("已顺延 %d 次", task.RolloverCount)).
-				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				Style(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		}
 	})
 }
@@ -226,7 +251,7 @@ func (a *App) reviewDragHandle(task core.Task) mui.Element {
 			}
 		}).
 		Children(func() {
-			mui.Text("⋮").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			mui.Text("⋮").Style(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted))
 		})
 }
 
@@ -243,7 +268,7 @@ func (a *App) reviewNextWeekDay(section core.TaskSection) {
 		Children(func() {
 			mui.Text(daySectionLabel(date)).Style(reviewDayStyle)
 			if len(section.Tasks) == 0 {
-				mui.Text("拖任务到这里").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				mui.Text("拖任务到这里").Style(reviewHintStyle)
 			}
 			mui.For(section.Tasks, func(task core.Task) string { return task.ID }, a.reviewPlannedRow)
 		})
@@ -262,20 +287,20 @@ func (a *App) planTaskOnReviewDay(taskID, date string) {
 
 func (a *App) reviewCheckInRow(goal core.Goal) {
 	mui.Row().Style(reviewCheckInStyle).Children(func() {
-		mui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			mui.Text(goal.Title).Style(s.FontSize(13), s.FontWeight(s.Semibold))
+		mui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(space1)).Children(func() {
+			mui.Text(goal.Title).Style(s.FontSize(fontSmall), s.FontWeight(s.Semibold))
 			mui.Text(fmt.Sprintf("目标年月：%s · Check-in：%s", goal.TargetMonth, goal.CheckinCadence.Label())).
 				Style(mutedStyle)
 		})
 		mui.Show(func() bool { return a.svc.GoalExpired(goal) }, func() {
 			mui.Text("已过期").Style(
-				s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Danger),
+				s.FontSize(fontCaption), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Danger),
 			)
 		})
-		mui.Text("待 Check-in").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+		mui.Text("待 Check-in").Style(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		mui.Button("查看目标").
-			Label("打开目标："+goal.Title).
+			Label("打开目标：" + goal.Title).
 			OnClick(func() { a.view.Set(goalViewID(goal.ID)) }).
-			Style(s.Padding(2, 6), s.FontSize(12), s.NoShrink(true))
+			Style(quietButtonStyle)
 	})
 }

@@ -160,6 +160,59 @@ func titles(tasks []core.Task) []string {
 	return out
 }
 
+// openMore opens the page header's "…" menu, which holds the actions of
+// the current View.
+func (h *harness) openMore() {
+	h.t.Helper()
+	if err := h.tt.Click("更多"); err != nil {
+		h.t.Fatalf("open the more menu: %v", err)
+	}
+}
+
+// chooseMore chooses item from the page header's "…" menu.
+func (h *harness) chooseMore(item string) {
+	h.t.Helper()
+	h.openMore()
+	if err := h.tt.ChooseMenuItem(item); err != nil {
+		h.t.Fatalf("choose %q from the more menu: %v", item, err)
+	}
+}
+
+// moreMenuItems opens the page header's "…" menu, lists its items and
+// closes it again.
+func (h *harness) moreMenuItems() []string {
+	h.t.Helper()
+	h.openMore()
+	items := h.tt.Menu()
+	h.tt.CloseMenu()
+	return items
+}
+
+// setWeekStart changes the week start where it is set now, in the settings
+// window, and closes the window.
+func (h *harness) setWeekStart(label string) {
+	h.t.Helper()
+	h.tt.Key(mui.Cmd, mui.KeyComma)
+	if !h.tt.HasExactText("设置") {
+		h.t.Fatalf("Ctrl+, did not open the settings window; texts %q", h.tt.Texts())
+	}
+	clickControl(h.t, h.tt, mui.RolePopUpButton, "周起始日")
+	if err := h.tt.Click(label); err != nil {
+		h.t.Fatalf("choose %s week start: %v", label, err)
+	}
+	if err := h.tt.Click("关闭"); err != nil {
+		h.t.Fatalf("close the settings window: %v", err)
+	}
+}
+
+// toastGone moves the clock past a toast's time (four seconds, eight with
+// an action), so that the texts
+// a test reads are the window's again.
+func (h *harness) toastGone() {
+	h.t.Helper()
+	h.tt.Advance(10 * time.Second)
+}
+
 func TestShellStartsWithThreeColumnsAndEmptyInbox(t *testing.T) {
 	h := newHarness(t)
 
@@ -214,7 +267,8 @@ func TestEnterCreatesTaskInlineAndPersists(t *testing.T) {
 		t.Fatal("second Enter did not open the inline title")
 	}
 	h.tt.Type("写周报")
-	if err := h.tt.Click("显示已完成"); err != nil {
+	// Clicking elsewhere in the window blurs the inline title, which keeps it.
+	if err := h.tt.Click("收件箱"); err != nil {
 		t.Fatalf("click away: %v", err)
 	}
 	if got, want := titles(h.inbox()), []string{"买牛奶", "写周报"}; !slices.Equal(got, want) {
@@ -317,21 +371,25 @@ func TestSpaceCompletesTaskInPlaceAndHidesWhenToggled(t *testing.T) {
 	if !h.tt.HasText("买牛奶") {
 		t.Fatalf("completed row disappeared from the list; texts %q", h.tt.Texts())
 	}
+	// The completion is said in a toast, which goes after a few seconds.
+	if !h.tt.HasExactText("已完成：买牛奶") {
+		t.Errorf("completion toast missing; texts %q", h.tt.Texts())
+	}
+	h.toastGone()
 
 	// Select the other row so the details panel no longer shows 买牛奶, then
-	// hide completed rows.
+	// hide completed rows from the more menu.
 	if err := h.tt.Click("写周报"); err != nil {
 		t.Fatalf("select other task: %v", err)
 	}
-	if err := h.tt.Click("显示已完成"); err != nil {
-		t.Fatalf("toggle completed rows: %v", err)
+	if items := h.moreMenuItems(); !slices.Contains(items, "显示已完成") {
+		t.Errorf("more menu = %v, want 显示已完成", items)
 	}
+	h.chooseMore("显示已完成")
 	if h.tt.HasText("买牛奶") {
 		t.Errorf("completed row still shown after hiding completed; texts %q", h.tt.Texts())
 	}
-	if err := h.tt.Click("显示已完成"); err != nil {
-		t.Fatalf("toggle completed rows back: %v", err)
-	}
+	h.chooseMore("显示已完成")
 	if !h.tt.HasText("买牛奶") {
 		t.Errorf("completed row missing after showing completed again; texts %q", h.tt.Texts())
 	}
@@ -346,14 +404,20 @@ func TestDeleteSoftDeletesTaskFromList(t *testing.T) {
 		t.Fatalf("select task: %v", err)
 	}
 	h.tt.Key(0, mui.KeyDelete)
-	if h.tt.HasText("买牛奶") {
-		t.Errorf("deleted task still shown; texts %q", h.tt.Texts())
-	}
 	if len(h.inbox()) != 0 {
 		t.Errorf("inbox has %d tasks after delete, want 0", len(h.inbox()))
 	}
 	if got, want := titles(h.trash()), []string{"买牛奶"}; !slices.Equal(got, want) {
 		t.Errorf("trash titles = %v, want %v", got, want)
+	}
+	// The deletion is said in a toast with an 撤销, so the title still
+	// shows until the toast goes.
+	if !h.tt.HasExactText("已删除：买牛奶") {
+		t.Errorf("deletion toast missing; texts %q", h.tt.Texts())
+	}
+	h.toastGone()
+	if h.tt.HasText("买牛奶") {
+		t.Errorf("deleted task still shown; texts %q", h.tt.Texts())
 	}
 	if !h.tt.HasText("收件箱是空的") {
 		t.Errorf("texts %q, want the empty state after deleting the only task", h.tt.Texts())

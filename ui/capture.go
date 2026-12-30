@@ -21,15 +21,20 @@ var (
 	capturePageStyle = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(12),
-		s.Gap(8),
+		s.Padding(space3),
+		s.Gap(space2),
 		s.Background(s.Palette.Background),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
-		s.Radius(10),
+		s.Radius(radiusControl),
 	)
-	captureHintStyle = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	captureHintStyle = s.Of(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted))
 )
+
+// captureDateWordsHint says that a Chinese date word in the line becomes
+// the Task's Planned Date: the hint under the field says so until one is
+// recognized, then names the date alone.
+const captureDateWordsHint = "可写「今天」「明天」「周三」等日期词"
 
 // Capture is the Quick Capture panel's model: one text field whose Chinese
 // date word core recognizes, highlights and turns into the Task's Planned
@@ -67,6 +72,7 @@ func NewCapture(svc Service, onCaptured func(core.Task), onClose func()) (*Captu
 // View is the panel's view: a single focused line, the recognized date word
 // highlighted in place, and a hint naming the Planned Date it implies.
 func (c *Capture) View() {
+	useAppTheme(mui.Current())
 	mui.Shortcut(0, mui.KeyEscape, c.dismiss)
 	mui.Column().Style(capturePageStyle).Children(func() {
 		mui.TextInput(c.draft).
@@ -121,7 +127,7 @@ func (c *Capture) highlightRanges() []mui.TextRange {
 
 func captureDateHint(preview core.QuickCapturePreview) string {
 	if preview.PlannedDate == "" {
-		return "计划日：未设置"
+		return "计划日：未设置 · " + captureDateWordsHint
 	}
 	return "计划日：" + preview.PlannedDate
 }

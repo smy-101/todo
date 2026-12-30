@@ -11,14 +11,22 @@ import (
 	"todo/core"
 )
 
-var trashRowStyle = s.Of(
-	s.Direction(s.Horizontal),
-	s.Align(s.Center),
-	s.Gap(8),
-	s.Padding(4, 8),
-	s.Radius(6),
-	s.BorderWidth(1),
-	s.BorderColor(s.Palette.Border),
+var (
+	// trashRowStyle is one item of the Trash: a card with a hairline and 8
+	// DIP corners, its buttons quiet at the end.
+	trashRowStyle = s.Of(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Gap(space3),
+		s.Padding(space2, space3),
+		s.Radius(radiusControl),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Background(s.Palette.Surface),
+	)
+	trashKindStyle  = s.Of(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+	trashTitleStyle = s.Of(s.FontSize(fontSmall), s.Grow(1), s.MinWidth(0))
+	trashMutedStyle = s.Of(s.FontSize(fontCaption), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 )
 
 func (a *App) loadTrash() {
@@ -62,88 +70,94 @@ func (a *App) trashPane() {
 		})
 		mui.Show(func() bool { return len(tasks.Get()) > 0 }, func() {
 			mui.Text("任务").Style(reviewBlockStyle)
-			mui.For(tasks, func(task core.Task) string { return task.ID }, a.trashTaskRow)
+			mui.Column().Style(s.Width(s.Fill), s.Gap(space2)).Children(func() {
+				mui.For(tasks, func(task core.Task) string { return task.ID }, a.trashTaskRow)
+			})
 		})
 		mui.Show(func() bool { return len(projects.Get()) > 0 }, func() {
 			mui.Text("项目").Style(reviewBlockStyle)
-			mui.For(projects, func(project core.Project) string { return project.ID }, a.trashProjectRow)
+			mui.Column().Style(s.Width(s.Fill), s.Gap(space2)).Children(func() {
+				mui.For(projects, func(project core.Project) string { return project.ID }, a.trashProjectRow)
+			})
 		})
 		mui.Show(func() bool { return len(goals.Get()) > 0 }, func() {
 			mui.Text("目标").Style(reviewBlockStyle)
-			mui.For(goals, func(goal core.Goal) string { return goal.ID }, a.trashGoalRow)
+			mui.Column().Style(s.Width(s.Fill), s.Gap(space2)).Children(func() {
+				mui.For(goals, func(goal core.Goal) string { return goal.ID }, a.trashGoalRow)
+			})
 		})
 	})
 }
 
 func (a *App) trashTaskRow(task core.Task) {
 	mui.Row().Style(trashRowStyle).Children(func() {
-		mui.Text("任务").Style(mutedStyle, s.NoShrink(true))
-		mui.Text(task.Title).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
-		mui.Text(trashDeletedLabel(task.DeletedAt)).Style(mutedStyle, s.NoShrink(true))
-		mui.Button("恢复").
-			Label("恢复：" + task.Title).
-			OnClick(func() { a.restoreTrashTask(task.ID) })
-		mui.Button("彻底清除").
-			Label("彻底清除：" + task.Title).
+		mui.Text("任务").Style(trashKindStyle)
+		mui.Text(task.Title).Style(trashTitleStyle)
+		mui.Text(trashDeletedLabel(task.DeletedAt)).Style(trashMutedStyle)
+		mui.Button("恢复").Label("恢复：" + task.Title).Style(quietButtonStyle).
+			OnClick(func() { a.restoreTrashTask(task.ID, task.Title) })
+		mui.Button("彻底清除").Label("彻底清除：" + task.Title).Style(dangerButtonStyle).
 			Disabled(!a.svc.CanPurge(task.DeletedAt)).
-			OnClick(func() { a.purgeTrashTask(task.ID) })
+			OnClick(func() { a.askPurge("task", task.ID, task.Title) })
 	})
 }
 
 func (a *App) trashProjectRow(project core.Project) {
 	mui.Row().Style(trashRowStyle).Children(func() {
-		mui.Text("项目").Style(mutedStyle, s.NoShrink(true))
-		mui.Text(project.Title).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
-		mui.Text(trashDeletedLabel(project.DeletedAt)).Style(mutedStyle, s.NoShrink(true))
-		mui.Button("恢复").
-			Label("恢复：" + project.Title).
-			OnClick(func() { a.restoreTrashProject(project.ID) })
-		mui.Button("彻底清除").
-			Label("彻底清除：" + project.Title).
+		mui.Text("项目").Style(trashKindStyle)
+		mui.Text(project.Title).Style(trashTitleStyle)
+		mui.Text(trashDeletedLabel(project.DeletedAt)).Style(trashMutedStyle)
+		mui.Button("恢复").Label("恢复：" + project.Title).Style(quietButtonStyle).
+			OnClick(func() { a.restoreTrashProject(project.ID, project.Title) })
+		mui.Button("彻底清除").Label("彻底清除：" + project.Title).Style(dangerButtonStyle).
 			Disabled(!a.svc.CanPurge(project.DeletedAt)).
-			OnClick(func() { a.purgeTrashProject(project.ID) })
+			OnClick(func() { a.askPurge("project", project.ID, project.Title) })
 	})
 }
 
 func (a *App) trashGoalRow(goal core.Goal) {
 	mui.Row().Style(trashRowStyle).Children(func() {
-		mui.Text("目标").Style(mutedStyle, s.NoShrink(true))
-		mui.Text(goal.Title).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
-		mui.Text(trashDeletedLabel(goal.DeletedAt)).Style(mutedStyle, s.NoShrink(true))
-		mui.Button("恢复").
-			Label("恢复：" + goal.Title).
-			OnClick(func() { a.restoreTrashGoal(goal.ID) })
-		mui.Button("彻底清除").
-			Label("彻底清除：" + goal.Title).
+		mui.Text("目标").Style(trashKindStyle)
+		mui.Text(goal.Title).Style(trashTitleStyle)
+		mui.Text(trashDeletedLabel(goal.DeletedAt)).Style(trashMutedStyle)
+		mui.Button("恢复").Label("恢复：" + goal.Title).Style(quietButtonStyle).
+			OnClick(func() { a.restoreTrashGoal(goal.ID, goal.Title) })
+		mui.Button("彻底清除").Label("彻底清除：" + goal.Title).Style(dangerButtonStyle).
 			Disabled(!a.svc.CanPurge(goal.DeletedAt)).
-			OnClick(func() { a.purgeTrashGoal(goal.ID) })
+			OnClick(func() { a.askPurge("goal", goal.ID, goal.Title) })
 	})
 }
 
-func (a *App) restoreTrashTask(id string) {
+func (a *App) restoreTrashTask(id, title string) {
 	if _, err := a.svc.RestoreTask(context.Background(), id); err != nil {
 		log.Printf("ui: restore task: %v", err)
 		return
 	}
 	a.loadTrash()
+	a.refreshCounts("", nil, nil)
+	a.toast("已恢复：" + title)
 }
 
-func (a *App) restoreTrashProject(id string) {
+func (a *App) restoreTrashProject(id, title string) {
 	if _, err := a.svc.RestoreProject(context.Background(), id); err != nil {
 		log.Printf("ui: restore project: %v", err)
 		return
 	}
 	a.loadTrash()
+	a.refreshCounts("", nil, nil)
 	a.reloadProjects()
+	a.toast("已恢复：" + title)
 }
 
-func (a *App) restoreTrashGoal(id string) {
+func (a *App) restoreTrashGoal(id, title string) {
 	if _, err := a.svc.RestoreGoal(context.Background(), id); err != nil {
 		log.Printf("ui: restore goal: %v", err)
 		return
 	}
 	a.loadTrash()
+	a.refreshCounts("", nil, nil)
 	a.reloadGoals()
+	a.toast("已恢复：" + title)
 }
 
 func (a *App) purgeTrashTask(id string) {
@@ -152,6 +166,7 @@ func (a *App) purgeTrashTask(id string) {
 		return
 	}
 	a.loadTrash()
+	a.refreshCounts("", nil, nil)
 }
 
 func (a *App) purgeTrashProject(id string) {
@@ -160,6 +175,7 @@ func (a *App) purgeTrashProject(id string) {
 		return
 	}
 	a.loadTrash()
+	a.refreshCounts("", nil, nil)
 	a.reloadProjects()
 }
 
@@ -169,6 +185,7 @@ func (a *App) purgeTrashGoal(id string) {
 		return
 	}
 	a.loadTrash()
+	a.refreshCounts("", nil, nil)
 	a.reloadGoals()
 }
 
@@ -178,6 +195,8 @@ func (a *App) restoreAllFromTrash() {
 		return
 	}
 	a.loadTrash()
+	a.refreshCounts("", nil, nil)
 	a.reloadProjects()
 	a.reloadGoals()
+	a.toast("已全部恢复")
 }
